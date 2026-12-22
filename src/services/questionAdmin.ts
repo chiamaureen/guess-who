@@ -24,10 +24,20 @@ export interface Item {
   details: Details
   reason: string
 }
+export interface CatalogRow {
+  id: string
+  name: string
+  active: boolean
+  created: string
+  version: string
+  categories: string[]
+  submission: string | null
+  canEnable: boolean
+}
 export interface Bank {
   groups: { id: string; name: string; category: string; count: number }[]
   items: Item[]
-  legacy: { id: string; name: string; active: boolean }[]
+  catalog: CatalogRow[]
   events: { id: string; actor: string; happened: string; target: string; action: string; note: string }[]
 }
 

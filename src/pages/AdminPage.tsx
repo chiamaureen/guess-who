@@ -1,3 +1,4 @@
+import { AdminCatalog, emptyFilters } from '../components/AdminCatalog'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AdminPhoto } from '../components/AdminPhoto'
@@ -21,6 +22,8 @@ const fields = {
   author: '作者',
 }
 const actions: Record<string, string> = {
+  bulkEnable: '批次啟用',
+  bulkDisable: '批次停用',
   draft: '儲存草稿',
   submit: '送出審核',
   approve: '核准上架',
@@ -46,7 +49,9 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [filters, setFilters] = useState(emptyFilters)
   const [query, setQuery] = useState('')
+  const [originList, setOriginList] = useState<{ tab: Tab; query: string; scrollY: number }>()
   const [decoded, setDecoded] = useState(false)
   const editing = !item || ['draft', 'rejected'].includes(item.state)
   const pending = bank?.items.filter((i) => i.state === 'pending') ?? []
@@ -55,6 +60,7 @@ export default function AdminPage() {
     setItem(selected)
     setPhoto(image)
     setDecoded(false)
+    if (next !== '詳細資料' && tab !== '詳細資料') setFilters(emptyFilters)
     setTab(next)
     setError('')
     setNotice('')
@@ -93,9 +99,21 @@ export default function AdminPage() {
     }
   }
   function open(row: Item) {
-    void run(async () =>
-      navigate('詳細資料', row, await adminRequest<string>('photo', { id: row.id, revision: row.revision })),
-    )
+    void run(async () => {
+      const image = await adminRequest<string>('photo', { id: row.id, revision: row.revision })
+      setOriginList({ tab, query, scrollY: window.scrollY })
+      navigate('詳細資料', row, image)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    })
+  }
+  function returnToList() {
+    if (!originList || !item) return
+    navigate(originList.tab)
+    setQuery(originList.query)
+    requestAnimationFrame(() => {
+      document.getElementById('view-' + item.id)?.focus({ preventScroll: true })
+      window.scrollTo({ top: originList.scrollY, behavior: 'instant' })
+    })
   }
   const matches = (name: string) => name.toLowerCase().includes(query.trim().toLowerCase())
   const rows =
@@ -108,7 +126,7 @@ export default function AdminPage() {
             ? ['draft', 'rejected'].includes(i.state)
             : ['approved', 'disabled'].includes(i.state)),
     ) ?? []
-  const legacy = tab === '正式題庫' ? (bank?.legacy.filter((p) => matches(p.name)) ?? []) : []
+
   return (
     <main id="main-content" tabIndex={-1} className="qa-admin" aria-busy={busy}>
       <header>
@@ -176,6 +194,11 @@ export default function AdminPage() {
                 ＋ 新增人物
               </button>
             </nav>
+            {item && originList && (
+              <button type="button" className="mt-5" onClick={returnToList}>
+                ← 返回列表
+              </button>
+            )}
             <h1>{item?.details.name ?? tab}</h1>
             {tab === '總覽' ? (
               <>
@@ -199,7 +222,7 @@ export default function AdminPage() {
                     <b>
                       {actions[e.action]} ·{' '}
                       {bank.items.find((i) => i.id === e.target)?.details.name ??
-                        bank.legacy.find((p) => p.id === e.target)?.name ??
+                        bank.catalog?.find((p) => p.id === e.target)?.name ??
                         e.target}
                     </b>
                     <p>{e.note}</p>
@@ -291,8 +314,12 @@ export default function AdminPage() {
                       item && (
                         <>
                           <p>
-                            {states[item.state]} ·{' '}
-                            {bank.groups.find((g) => g.id === item.details.group)?.name}
+                            {item.state === 'approved'
+                              ? '啟用'
+                              : item.state === 'disabled'
+                                ? '停用'
+                                : states[item.state]}{' '}
+                            · {bank.groups.find((g) => g.id === item.details.group)?.name}
                           </p>
                           {Object.entries(fields).map(([key, label]) => {
                             const value = item.details[key as keyof Details]
@@ -317,8 +344,8 @@ export default function AdminPage() {
                               </label>
                             ))}
                           <label>
-                            審核備註或原因
-                            <textarea required name="note" maxLength={500} />
+                            審核備註或原因（選填）
+                            <textarea name="note" maxLength={500} />
                           </label>
                           {item.state === 'pending' && <button value="reject">退回修改</button>}{' '}
                           {item.state === 'approved' ? (
@@ -337,6 +364,31 @@ export default function AdminPage() {
                   </section>
                 </div>
               </form>
+            ) : tab === '正式題庫' ? (
+              <AdminCatalog
+                bank={bank}
+                query={query}
+                setQuery={setQuery}
+                filters={filters}
+                setFilters={setFilters}
+                open={open}
+                update={(people, enable) =>
+                  void run(async () => {
+                    const op = enable ? 'bulkEnable' : 'bulkDisable'
+                    await adminRequest(op, {
+                      rows: people.map(({ id, version }) => ({ id, version })),
+                      reviewed: enable,
+                    })
+                    try {
+                      setBank(await adminRequest<Bank>('list'))
+                      setNotice(actions[op] + '成功，共 ' + people.length + ' 筆。')
+                    } catch {
+                      setBank(undefined)
+                      throw new Error('狀態已更新，請重新登入查看最新清單。')
+                    }
+                  })
+                }
+              />
             ) : (
               <>
                 <input
@@ -346,31 +398,16 @@ export default function AdminPage() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-                {!rows.length && !legacy.length && <p>目前沒有符合的題目。</p>}
+                {!rows.length && <p>目前沒有符合的題目。</p>}
                 {rows.map((i) => (
                   <article className="qa-row" key={i.id}>
                     <b>{i.details.name}</b>
                     <span>
                       {bank.groups.find((g) => g.id === i.details.group)?.name} · {states[i.state]}
                     </span>
-                    <button onClick={() => open(i)}>查看 →</button>
-                  </article>
-                ))}
-                {legacy.map((p) => (
-                  <article className="qa-row" key={p.id}>
-                    <b>{p.name}</b>既有題庫 · {p.active ? '啟用' : '未啟用'}
-                    {p.active && (
-                      <button
-                        onClick={() => {
-                          const note = window.prompt(
-                            '停用 ' + p.name + ' 後，既有人物需另行審核才能恢復。請填寫原因。',
-                          )
-                          if (note?.trim()) void run(() => save('disableLegacy', { id: p.id, note }))
-                        }}
-                      >
-                        停用
-                      </button>
-                    )}
+                    <button id={'view-' + i.id} onClick={() => open(i)}>
+                      查看 →
+                    </button>
                   </article>
                 ))}
               </>
