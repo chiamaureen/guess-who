@@ -12,7 +12,12 @@
 ## 驗證與上線邊界
 
 - `npm run test:admin` 使用 PGlite、合成圖片及隔離的 Edge handler。已加入 `npm test`。
-- `node scripts/check-admin-browser.mjs` 需要 Chrome 與 Playwright，可設定 PLAYWRIGHT_MODULE 指向本機安裝。腳本自行啟動 Vite，攔截 Auth 和後台呼叫，使用測試身分及真實草案 SQL，不連 Cloud。此測試不驗證真實 Supabase Auth 或 Deno 部署。
-- SQL 仍在 `supabase/migration-drafts/20261222000000_question_admin.sql`。上線前先獨立核對目標、已部署 migrations、現有資料與授權。工作區另有未提交的外部圖片 migration，不應隨後台一併推送。實際 db push 需另行明確確認。
-- 經核准後才部署草案及 question-admin，核對 ROOM_SYSTEM_ALLOWED_ORIGINS、執行環境的 publishable 與 secret keys。Edge 驗證 Auth 使用者，RPC 只開放 service_role，依 question_admins.user_id 再核對管理權。由受信任維運者在 Supabase Auth 建立或確認管理員，再以該帳號 UUID 加入私有名單。不得將密碼或私鑰寫入前端。名單為空時所有人均無管理權。
-- 最後驗證真實登入、非管理員拒絕、圖片與審核交易，再按批准範圍發布 Pages。未經授權不寫入雲端或建立測試人物。
+- `node scripts/check-admin-browser.mjs` 需要 Chrome 與 Playwright，可設定 PLAYWRIGHT_MODULE 指向本機安裝。腳本自行啟動 Vite，攔截 Auth 和後台呼叫，使用測試身分及正式 Migration SQL，不連 Cloud。此測試不驗證真實 Supabase Auth 或 Deno 部署。
+
+## 2026-12-22 正式發布
+
+- [公開後台](https://chiamaureen.github.io/guess-who/#/admin) 使用程式版本 `1e33ece`。[Pages run 50954608308](https://github.com/chiamaureen/guess-who/actions/runs/50954608308) build 與 deploy 成功。公開 Chrome 390px、1280px 登入頁及返回遊戲通過。
+- 目標 `fgvajdnzrnptdjurhjfo` 的 PostgreSQL 17.11 原有六份 Migration。dry run 與實際 db push 均只有 `20261222000000_question_admin.sql`，SHA-256 為 `f929b6c4d5c08df51280287f9bad7b0133db8b5887527d6c5f20c298f32703c6`，已部署不可改寫。未部署的 external_question_images 已原樣移回草案。question-admin v1 ACTIVE，room-system、game-engine 保持 v4。未啟用 Realtime 或玩家投稿。
+- 僅加入指定且信箱驗證完成的管理員一名。三張新表 ENABLE/FORCE RLS，anon 及 authenticated 無直接資料表及 RPC 權限。正式來源預檢 204，其他來源 403，缺少或無效登入憑證 401。管理員經 service_role RPC 讀取七組，台灣 YouTuber 上層分類仍停用。
+- 雲端 SQL 交易用既有已審公有領域圖片驗證草稿、送審、退回、重送、圖片一致及非管理員拒絕。交易已回滾，零筆投稿及操作紀錄。原有 13 張業務表筆數與內容摘要相同。未重置歷史，沒有新增正式人物。
+- npm test、build、本機隔離 Chrome 上傳至核准通過。尚未用本人帳密完成正式網站登入、上傳、核准與新題遊戲驗收。這些項目不計入本次通過範圍。
