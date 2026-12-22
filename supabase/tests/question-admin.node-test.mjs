@@ -35,9 +35,6 @@ test('admin grants, revision checks, atomic review, deduplication and non-destru
     source: 'https://example.org/source',
     url: 'https://example.org/photo',
     author: 'test',
-    credit: 'test',
-    license: 'CC0 1.0',
-    evidence: 'https://example.org/rights',
   }
   await assert.rejects(call('submit', { details, photo: 'AAAA' }))
   const { id } = await call('draft', { details, photo })
@@ -50,6 +47,9 @@ test('admin grants, revision checks, atomic review, deduplication and non-destru
   await call('submit', { id, revision: 3, details })
   await call('approve', { ...review, revision: 4 })
   assert.equal((await call('list')).groups[0].count, 1)
+  const published = (await db.query('select image_license,image_attribution from public.celebrities')).rows[0]
+  assert.equal(published.image_license, '詳見來源頁面')
+  assert.ok(published.image_attribution.includes(details.source))
   const duplicate = await call('submit', { details, photo })
   await assert.rejects(call('approve', { ...review, ...duplicate, revision: 1 }), /DUPLICATE/)
   await call('disable', { ...review, revision: 5 })
@@ -57,6 +57,8 @@ test('admin grants, revision checks, atomic review, deduplication and non-destru
   await call('restore', { ...review, revision: 6 })
   assert.equal((await call('list')).events.length, 8)
   assert.equal((await db.query('select * from public.game_image_assets')).rows.length, 1)
+  await call('submit', { details: { ...details, group: '20000000-0000-4000-8000-000000000008' }, photo })
+  await assert.rejects(call('submit', { details: { ...details, source: '' }, photo }), /INVALID/)
 })
 
 import { handleAdmin } from '../functions/question-admin/handler.ts'

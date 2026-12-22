@@ -19,9 +19,6 @@ const fields = {
   source: '來源頁面',
   url: '原始圖片網址',
   author: '作者',
-  evidence: '授權證據網址',
-  rights: '角色權利證據網址（動畫必填）',
-  credit: '完整署名與原始聲明',
 }
 const actions: Record<string, string> = {
   draft: '儲存草稿',
@@ -36,7 +33,7 @@ const tabs = ['總覽', '待審核', '草稿與退回', '正式題庫', '操作�
 type Tab = (typeof tabs)[number] | '新增人物' | '詳細資料'
 const checks = [
   '人物、QID 和分組正確',
-  '來源、作者、授權及角色權利已核對',
+  '已從來源頁面核對作者及公有領域或 CC0 依據，動畫另已確認角色權利',
   '裁切清晰，沒有答案、浮水印或敏感資訊',
   '允許裁切、公開使用及遊戲中的署名時機',
 ]
@@ -269,23 +266,15 @@ export default function AdminPage() {
                             ))}
                           </select>
                         </label>
-                        <label>
-                          授權
-                          <select name="license" required defaultValue={item?.details.license ?? ''}>
-                            <option value="">請核對授權</option>
-                            <option>Public domain</option>
-                            <option>CC0 1.0</option>
-                          </select>
-                        </label>
                         {Object.entries(fields).map(([key, label]) => (
                           <label key={key}>
                             {label}
                             <input
                               name={key}
-                              maxLength={key === 'credit' ? 1500 : 1024}
-                              required={!['english', 'rights'].includes(key)}
+                              maxLength={1024}
+                              required={key !== 'english'}
                               defaultValue={item?.details[key as keyof Details]}
-                              type={['source', 'url', 'rights', 'evidence'].includes(key) ? 'url' : 'text'}
+                              type={['source', 'url'].includes(key) ? 'url' : 'text'}
                               pattern={key === 'qid' ? 'Q[1-9][0-9]*' : undefined}
                             />
                           </label>
@@ -303,8 +292,7 @@ export default function AdminPage() {
                         <>
                           <p>
                             {states[item.state]} ·{' '}
-                            {bank.groups.find((g) => g.id === item.details.group)?.name} ·{' '}
-                            {item.details.license}
+                            {bank.groups.find((g) => g.id === item.details.group)?.name}
                           </p>
                           {Object.entries(fields).map(([key, label]) => {
                             const value = item.details[key as keyof Details]

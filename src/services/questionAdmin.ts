@@ -9,10 +9,6 @@ export interface Details {
   source: string
   author: string
   url: string
-  license: string
-  evidence: string
-  credit: string
-  rights: string
 }
 export const states = {
   draft: '草稿',

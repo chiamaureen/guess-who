@@ -85,15 +85,13 @@ try {
   await click('登入後台')
   await click('新增人物')
   await page.locator('select[name=group]').selectOption({ index: 1 })
-  await page.locator('select[name=license]').selectOption({ index: 1 })
+  assert.equal(await page.locator('[name=license],[name=credit],[name=evidence],[name=rights]').count(), 0)
   for (const [name, value] of Object.entries({
     name: '測試人物',
     qid: 'Q321',
     source: 'https://example.org/source',
     url: 'https://example.org/photo',
     author: 'example',
-    evidence: 'https://example.org/license',
-    credit: 'fixture',
   })) {
     await page.locator('input[name=' + name + ']').fill(value)
   }
