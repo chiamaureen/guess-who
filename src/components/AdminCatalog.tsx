@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Bank, CatalogRow, Item } from '../services/questionAdmin'
 
-export const emptyFilters = { category: '', from: '', to: '' }
+export const emptyFilters = { category: '', status: '', newestFirst: true }
 type Props = {
   bank: Bank
   query: string
@@ -22,21 +22,20 @@ const date = new Intl.DateTimeFormat('sv-SE', {
 })
 
 export function AdminCatalog({ bank, query, setQuery, filters, setFilters, open, update }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [preview, setPreview] = useState<CatalogRow>()
   const [selected, setSelected] = useState<string[]>([])
   const [confirm, setConfirm] = useState<boolean | null>(null)
   if (!bank.catalog) return <p role="alert">正式題庫需要新版管理服務，請先更新資料庫。</p>
   const categories = Array.from(new Set(bank.catalog.flatMap((p) => p.categories))).sort()
-  const { from, to, category } = filters
-  const invalid = !!from && !!to && from > to
-  const visible = bank.catalog.filter((p) => {
-    const day = date.format(new Date(p.created)).slice(0, 10)
-    return (
+  const { category, status, newestFirst } = filters
+  const visible = bank.catalog
+    .filter((p) =>
       p.name.toLowerCase().includes(query.trim().toLowerCase()) &&
       (!category || p.categories.includes(category)) &&
-      (!from || day >= from) &&
-      (!to || day <= to)
+      (!status || p.active === (status === 'enabled')),
     )
-  })
+    .sort((a, b) => (Date.parse(a.created) - Date.parse(b.created)) * (newestFirst ? -1 : 1))
   const available = visible.filter((p) => p.active || p.canEnable)
   const chosen = available.filter((p) => selected.includes(p.id))
   const enable = chosen.filter((p) => !p.active)
@@ -75,23 +74,22 @@ export function AdminCatalog({ bank, query, setQuery, filters, setFilters, open,
           </select>
         </label>
         <label>
-          新增日期起
-          <input type="date" value={from} onChange={(e) => filter({ from: e.target.value })} />
-        </label>
-        <label>
-          新增日期迄
-          <input type="date" value={to} onChange={(e) => filter({ to: e.target.value })} />
+          狀態
+          <select value={status} onChange={(e) => filter({ status: e.target.value })}>
+            <option value="">全部狀態</option>
+            <option value="enabled">啟用</option>
+            <option value="disabled">停用</option>
+          </select>
         </label>
         <button
           onClick={() => {
-            filter(emptyFilters)
+            filter({ ...emptyFilters, newestFirst })
             setQuery('')
           }}
         >
           清除篩選
         </button>
       </div>
-      {invalid && <p role="alert">起始日期不能晚於結束日期。</p>}
       <div className="catalog-tools">
         <span aria-live="polite">
           共 {visible.length} 筆 · 已選 {chosen.length} 筆
@@ -155,7 +153,16 @@ export function AdminCatalog({ bank, query, setQuery, filters, setFilters, open,
               <th>人物名稱</th>
               <th>分類</th>
               <th>狀態</th>
-              <th>新增時間（台灣）</th>
+              <th scope="col" aria-sort={newestFirst ? 'descending' : 'ascending'}>
+                <button
+                  type="button"
+                  className="catalog-sort"
+                  title={newestFirst ? '改為最舊優先' : '改為最新優先'}
+                  onClick={() => setFilters({ ...filters, newestFirst: !newestFirst })}
+                >
+                  新增時間（台灣）<span aria-hidden="true">{newestFirst ? '↓' : '↑'}</span>
+                </button>
+              </th>
               <th>操作</th>
             </tr>
           </thead>
@@ -189,22 +196,17 @@ export function AdminCatalog({ bank, query, setQuery, filters, setFilters, open,
                     <time dateTime={p.created}>{date.format(new Date(p.created))}</time>
                   </td>
                   <td>
-                    {item ? (
-                      <button id={'view-' + item.id} onClick={() => open(item)}>
-                        查看 →
-                      </button>
-                    ) : p.active || p.canEnable ? (
-                      <button
-                        onClick={() => {
-                          setSelected([p.id])
-                          setConfirm(!p.active)
-                        }}
-                      >
-                        {p.active ? '停用' : '啟用'}
-                      </button>
-                    ) : (
-                      <small>需另行審核</small>
-                    )}
+                    <button
+                      type="button"
+                      id={'view-' + (item?.id ?? p.id)}
+                      onClick={() => {
+                        if (item) return open(item)
+                        setPreview(p)
+                        dialog.current?.showModal()
+                      }}
+                    >
+                      查看
+                    </button>
                   </td>
                 </tr>
               )
@@ -212,7 +214,21 @@ export function AdminCatalog({ bank, query, setQuery, filters, setFilters, open,
           </tbody>
         </table>
       </div>
-      {!visible.length && !invalid && <p>目前沒有符合的題目。</p>}
+      <dialog className="catalog-preview" ref={dialog} aria-labelledby="catalog-person">
+        <h2 id="catalog-person">{preview?.name}</h2>
+        {preview && (
+          <>
+            <p>分類　{preview.categories.join('、') || '未分類'}</p>
+            <p>狀態　{preview.active ? '啟用' : '停用'}</p>
+            <p>新增時間（台灣）　{date.format(new Date(preview.created))}</p>
+            {!preview.active && !preview.canEnable && <p>此人物須另行審核才能啟用。</p>}
+          </>
+        )}
+        <form method="dialog">
+          <button className="primary">返回列表</button>
+        </form>
+      </dialog>
+      {!visible.length && <p>目前沒有符合的題目。</p>}
       {available.length < visible.length && <p>缺少核准圖片或無法確認曾核准的人物，須另行審核才能啟用。</p>}
     </>
   )

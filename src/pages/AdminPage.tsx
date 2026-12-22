@@ -1,3 +1,6 @@
+import { PendingReviews } from '../components/PendingReviews'
+import { WikipediaImport } from '../components/WikipediaImport'
+import { downloadPhoto, type WikiPerson } from '../services/wikipedia'
 import { AdminCatalog, emptyFilters } from '../components/AdminCatalog'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -33,15 +36,10 @@ const actions: Record<string, string> = {
   disableLegacy: '停用既有人物',
 }
 const tabs = ['總覽', '待審核', '草稿與退回', '正式題庫', '操作紀錄'] as const
-type Tab = (typeof tabs)[number] | '新增人物' | '詳細資料'
-const checks = [
-  '人物、QID 和分組正確',
-  '已從來源頁面核對作者及公有領域或 CC0 依據，動畫另已確認角色權利',
-  '裁切清晰，沒有答案、浮水印或敏感資訊',
-  '允許裁切、公開使用及遊戲中的署名時機',
-]
-
+type Tab = (typeof tabs)[number] | '新增人物' | '詳細資料' | '從維基百科匯入'
 export default function AdminPage() {
+  const [wiki, setWiki] = useState<WikiPerson>()
+  const [imported, setImported] = useState<File>()
   const [bank, setBank] = useState<Bank>()
   const [tab, setTab] = useState<Tab>('總覽')
   const [item, setItem] = useState<Item>()
@@ -53,10 +51,20 @@ export default function AdminPage() {
   const [query, setQuery] = useState('')
   const [originList, setOriginList] = useState<{ tab: Tab; query: string; scrollY: number }>()
   const [decoded, setDecoded] = useState(false)
+  const initialFields: Partial<Details> = item?.details ?? {
+    name: wiki?.name,
+    english: wiki?.english,
+    qid: wiki?.qid,
+    ...(imported && wiki?.image
+      ? { source: wiki.image.source, url: wiki.image.url, author: wiki.image.author }
+      : {}),
+  }
   const editing = !item || ['draft', 'rejected'].includes(item.state)
   const pending = bank?.items.filter((i) => i.state === 'pending') ?? []
 
   function navigate(next: Tab, selected?: Item, image = '') {
+    setWiki(undefined)
+    setImported(undefined)
     setItem(selected)
     setPhoto(image)
     setDecoded(false)
@@ -190,6 +198,9 @@ export default function AdminPage() {
                 </button>
               ))}
               <button onClick={() => void run(() => refresh())}>重新整理</button>
+              <button aria-pressed={tab === '從維基百科匯入'} onClick={() => navigate('從維基百科匯入')}>
+                從維基百科匯入
+              </button>
               <button className="primary" onClick={() => navigate('新增人物')}>
                 ＋ 新增人物
               </button>
@@ -232,18 +243,20 @@ export default function AdminPage() {
                   </article>
                 ))}
               </>
-            ) : tab === '新增人物' || tab === '詳細資料' ? (
+            ) : tab === '從維基百科匯入' && !wiki ? (
+              <WikipediaImport onImport={setWiki} />
+            ) : tab === '新增人物' || tab === '詳細資料' || wiki ? (
               <form
-                key={item?.id ?? 'new'}
+                key={item?.id ?? wiki?.qid ?? 'new'}
                 onSubmit={(e) => {
                   e.preventDefault()
                   const data = new FormData(e.currentTarget)
                   const op = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
                   if (!op) return
                   const ref = item ? { id: item.id, revision: item.revision } : {}
-                  const reviewed = data.getAll('check').length === checks.length
-                  if (['approve', 'restore'].includes(op) && (!reviewed || !decoded)) {
-                    setError('請確認圖片可讀並完成所有審核項目。')
+                  const reviewed = op === 'approve' || op === 'restore'
+                  if (reviewed && !decoded) {
+                    setError('圖片尚未載入或無法讀取，請確認後再核准。')
                     return
                   }
                   const details = Object.fromEntries(
@@ -257,6 +270,69 @@ export default function AdminPage() {
                   )
                 }}
               >
+                {wiki && (
+                  <div className="wiki-info">
+                    <a href={wiki.article} target="_blank" rel="noreferrer">
+                      {wiki.name} ↗
+                    </a>
+                    {' · '}
+                    <a href={'https://www.wikidata.org/wiki/' + wiki.qid} target="_blank" rel="noreferrer">
+                      {wiki.qid} ↗
+                    </a>{' '}
+                    <button type="button" onClick={() => navigate('從維基百科匯入')}>
+                      更換條目
+                    </button>
+                    {wiki.warning && <p>{wiki.warning}</p>}
+                    <p>請核對人物、分組與圖片權利。取用圖片不會自動核准題目。</p>
+                    {wiki.image ? (
+                      <>
+                        <p>
+                          <a href={wiki.image.source} target="_blank" rel="noreferrer">
+                            查看維基共享資源原檔頁 ↗
+                          </a>{' '}
+                          · {wiki.image.author || '作者待確認'} · {wiki.image.license || '授權待確認'}
+                        </p>
+                        {!/^(public domain|cc0(?: 1\.0)?)$/i.test(wiki.image.license) && (
+                          <p className="wiki-warning">
+                            這張圖未標示為公有領域或
+                            CC0，不符合目前的核准條件。請核對原檔頁，或自行上傳符合條件的圖片。
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          aria-pressed={!!imported}
+                          onClick={() => {
+                            const image = wiki.image
+                            if (!image || imported) return
+                            void run(async () => {
+                              const file = await downloadPhoto(image)
+                              setPhoto('')
+                              setImported(file)
+                            })
+                          }}
+                        >
+                          使用維基百科圖片
+                        </button>{' '}
+                        <button
+                          type="button"
+                          aria-pressed={!imported}
+                          onClick={() => {
+                            if (imported) {
+                              setPhoto('')
+                              setImported(undefined)
+                              setError('')
+                            }
+                          }}
+                        >
+                          自行上傳
+                        </button>
+                      </>
+                    ) : (
+                      <p>條目沒有可用的共享資源主圖，請自行上傳。</p>
+                    )}
+                    {!imported && <p>自行上傳時，請填寫該圖片的來源頁面、原始圖片網址和作者。</p>}
+                  </div>
+                )}
                 {item?.reason && <p>原因 · {item.reason}</p>}
                 <div className="qa-editor">
                   <section>
@@ -273,7 +349,13 @@ export default function AdminPage() {
                     ) : (
                       <div className="qa-placeholder">圖片預覽</div>
                     )}
-                    {editing && <AdminPhoto onChange={setPhoto} />}
+                    {editing && (
+                      <AdminPhoto
+                        key={imported ? 'wiki' : 'upload'}
+                        imported={imported}
+                        onChange={setPhoto}
+                      />
+                    )}
                   </section>
                   <section>
                     {editing ? (
@@ -290,13 +372,15 @@ export default function AdminPage() {
                           </select>
                         </label>
                         {Object.entries(fields).map(([key, label]) => (
-                          <label key={key}>
+                          <label
+                            key={key + (imported && ['author', 'source', 'url'].includes(key) ? '-wiki' : '')}
+                          >
                             {label}
                             <input
                               name={key}
                               maxLength={1024}
                               required={key !== 'english'}
-                              defaultValue={item?.details[key as keyof Details]}
+                              defaultValue={initialFields[key as keyof Details] ?? ''}
                               type={['source', 'url'].includes(key) ? 'url' : 'text'}
                               pattern={key === 'qid' ? 'Q[1-9][0-9]*' : undefined}
                             />
@@ -337,12 +421,9 @@ export default function AdminPage() {
                               </p>
                             ) : null
                           })}
-                          {item.state !== 'approved' &&
-                            checks.map((c) => (
-                              <label key={c}>
-                                <input name="check" type="checkbox" /> {c}
-                              </label>
-                            ))}
+                          {item.state !== 'approved' && (
+                            <p>按下核准即確認已核對人物、分組、圖片及使用權利。</p>
+                          )}
                           <label>
                             審核備註或原因（選填）
                             <textarea name="note" maxLength={500} />
@@ -353,6 +434,7 @@ export default function AdminPage() {
                           ) : (
                             <button
                               className="primary"
+                              disabled={!decoded}
                               value={item.state === 'disabled' ? 'restore' : 'approve'}
                             >
                               {item.state === 'disabled' ? '重新核准' : '核准上架'}
@@ -364,6 +446,30 @@ export default function AdminPage() {
                   </section>
                 </div>
               </form>
+            ) : tab === '待審核' ? (
+              <PendingReviews
+                key={pending.map((i) => i.id + ':' + i.revision).join(',')}
+                rows={rows}
+                groups={bank.groups}
+                query={query}
+                setQuery={setQuery}
+                open={open}
+                submit={(items, approve, note) =>
+                  void run(async () => {
+                    await adminRequest(approve ? 'bulkApprove' : 'bulkReject', {
+                      rows: items.map(({ id, revision }) => ({ id, revision, reviewed: approve })),
+                      note,
+                    })
+                    try {
+                      await refresh('待審核')
+                      setNotice('已' + (approve ? '通過' : '退回') + ' ' + items.length + ' 筆題目。')
+                    } catch {
+                      setBank(undefined)
+                      throw new Error('審核結果已寫入，請重新登入查看最新清單。')
+                    }
+                  })
+                }
+              />
             ) : tab === '正式題庫' ? (
               <AdminCatalog
                 bank={bank}

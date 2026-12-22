@@ -132,3 +132,65 @@ test('admin endpoint authenticates origin, key and user and ignores caller-suppl
   assert.equal((await call({}, 'x'.repeat(440001))).status, 413)
   assert.deepEqual(await (await call()).json(), { data: 'verified' })
 })
+
+test('batch decisions are atomic, versioned and scoped to pending rows', async (t) => {
+  const { database: db } = await createGameFixture()
+  t.after(() => db.close())
+  const actor = crypto.randomUUID()
+  const call = (op, payload = {}, role = 'service_role') =>
+    db.transaction(async (tx) => {
+      await tx.exec('SET LOCAL ROLE ' + role)
+      return (
+        await tx.query('select public.question_admin_action($1,$2,$3) data', [
+          actor,
+          op,
+          JSON.stringify(payload),
+        ])
+      ).rows[0].data
+    })
+  await assert.rejects(call('list'), /DENIED/)
+  await db.query('insert into public.question_admins values ($1)', [actor])
+  for (const role of ['anon', 'authenticated'])
+    await assert.rejects(call('list', {}, role), /permission denied/)
+
+  const group = (await call('list')).groups[0]
+  const create = async (n) => {
+    const photo = (
+      await sharp({
+        create: { width: 80, height: 80, channels: 3, background: ['red', 'green', 'blue', 'yellow'][n] },
+      })
+        .webp()
+        .toBuffer()
+    ).toString('base64')
+    const details = {
+      group: group.id,
+      name: '人物' + n,
+      qid: 'Q88' + n,
+      author: 'fixture',
+      source: 'https://example.org/page',
+      url: 'https://example.org/image',
+    }
+    return { ...(await call('submit', { details, photo })), revision: 1, reviewed: true }
+  }
+  const a = await create(0),
+    b = await create(1),
+    c = await create(2),
+    d = await create(3)
+  await assert.rejects(call('bulkApprove', { rows: [] }), /INVALID/)
+  await assert.rejects(call('bulkApprove', { rows: [a, { ...b, reviewed: false }] }), /INVALID/)
+  await assert.rejects(call('bulkReject', { rows: [a, { ...b, revision: 2 }] }), /STALE/)
+  await assert.rejects(call('bulkReject', { rows: [a, a] }), /STALE/)
+  assert.equal((await call('list')).events.length, 4)
+  assert.deepEqual(await call('bulkApprove', { rows: [a, b] }), { count: 2 })
+  await assert.rejects(call('bulkReject', { rows: [a, c] }), /STALE/)
+  assert.deepEqual(await call('bulkReject', { rows: [c, d], note: '請更換圖片' }), { count: 2 })
+  const result = await call('list')
+  assert.equal(result.catalog.length, 2)
+  assert.equal(result.items.filter((i) => i.state === 'rejected' && i.reason === '請更換圖片').length, 2)
+  assert.equal(result.events.length, 8)
+  const duplicate = await create(0)
+  const fresh = await create(2)
+  await assert.rejects(call('bulkApprove', { rows: [fresh, duplicate] }), /DUPLICATE/)
+  assert.equal((await call('list')).catalog.length, 2)
+  assert.equal((await call('list')).items.filter((i) => i.state === 'pending').length, 2)
+})

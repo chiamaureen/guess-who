@@ -27,17 +27,33 @@ function neutralWebp(data: string) {
   return ''
 }
 
-export function AdminPhoto({ onChange }: { onChange: (photo: string) => void }) {
-  const [file, setFile] = useState<File>()
+export function AdminPhoto({ onChange, imported }: { onChange: (photo: string) => void; imported?: File }) {
+  const [file, setFile] = useState<File | undefined>(imported)
   const [image, setImage] = useState<ImageBitmap>()
   const [zoom, setZoom] = useState(100)
   const [x, setX] = useState(50)
   const [y, setY] = useState(50)
   const [error, setError] = useState('')
+  function resetCrop() {
+    setZoom(100)
+    setX(50)
+    setY(50)
+  }
+
+  function position(axis: 'x' | 'y', value: number) {
+    if (!image) return
+    // At 100% the square already spans the short side. Make room without adding borders.
+    const length = axis === 'x' ? image.width : image.height
+    if (zoom === 100 && length === Math.min(image.width, image.height)) setZoom(125)
+    if (axis === 'x') setX(value)
+    else setY(value)
+  }
+
   useEffect(() => {
     if (!file) return
     let cancelled = false
     let bitmap: ImageBitmap | undefined
+    resetCrop()
     setImage(undefined)
     onChange('')
     setError('')
@@ -67,7 +83,7 @@ export function AdminPhoto({ onChange }: { onChange: (photo: string) => void }) 
     if (!image) return
     const side = (Math.min(image.width, image.height) * 100) / zoom
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = Math.min(1024, Math.floor(side))
+    canvas.width = canvas.height = Math.max(1, Math.min(1024, Math.floor(side)))
     const ctx = canvas.getContext('2d', { alpha: false })!
     ctx.fillStyle = 'white'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
@@ -89,29 +105,48 @@ export function AdminPhoto({ onChange }: { onChange: (photo: string) => void }) 
   }, [image, x, y, zoom, onChange])
   return (
     <>
-      <label>
-        選擇圖片
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          onChange={(e) => setFile(e.target.files?.[0])}
-        />
-      </label>
+      {!imported && (
+        <label>
+          選擇圖片
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => setFile(e.target.files?.[0])}
+          />
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       {image && (
         <>
           <label>
             放大 {zoom}%
-            <input type="range" min="100" max="300" value={zoom} onChange={(e) => setZoom(+e.target.value)} />
+            <input
+              type="range"
+              min="100"
+              max="300"
+              value={zoom}
+              onChange={(e) => {
+                const next = +e.target.value
+                setZoom(next)
+                if (next === 100) {
+                  if (image.width <= image.height) setX(50)
+                  if (image.height <= image.width) setY(50)
+                }
+              }}
+            />
           </label>
           <label>
-            左右位置
-            <input type="range" value={x} onChange={(e) => setX(+e.target.value)} />
+            左右位置 {x}%
+            <input type="range" value={x} onChange={(e) => position('x', +e.target.value)} />
           </label>
           <label>
-            上下位置
-            <input type="range" value={y} onChange={(e) => setY(+e.target.value)} />
+            上下位置 {y}%
+            <input type="range" value={y} onChange={(e) => position('y', +e.target.value)} />
           </label>
+          {zoom === 100 && <p>若裁切框已貼齊兩側，移動時會自動放大至 125%。</p>}
+          <button type="button" onClick={resetCrop}>
+            重設裁切
+          </button>
         </>
       )}
     </>
