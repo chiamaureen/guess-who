@@ -12,7 +12,7 @@ SELECT jsonb_build_object(
     WHERE namespace.nspname='public' AND (procedure.proname LIKE 'game_engine_%' OR procedure.proname LIKE 'room_system_%')),
   'imageConstraints',(SELECT jsonb_agg(jsonb_build_object('name',conname,'definition',pg_get_constraintdef(oid)) ORDER BY conname) FROM pg_catalog.pg_constraint WHERE conrelid='public.game_image_assets'::regclass),
   'rooms',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',room.id,'digest',md5(to_jsonb(room)::text)) ORDER BY room.id),'[]'::jsonb) FROM public.rooms AS room),
-  'questions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',question.id,'digest',md5(to_jsonb(question)::text)) ORDER BY question.id),'[]'::jsonb) FROM public.room_questions AS question),
+  'questions',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',question.id,'digest',md5((to_jsonb(question)-'external_image_id')::text)) ORDER BY question.id),'[]'::jsonb) FROM public.room_questions AS question),
   'history',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',history.id,'digest',md5(to_jsonb(history)::text)) ORDER BY history.id),'[]'::jsonb) FROM public.host_question_history AS history)
 ) AS backup;
 ROLLBACK;

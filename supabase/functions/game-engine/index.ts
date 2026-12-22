@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 import { RoomError } from '../room-system/handler.ts'
 import { createGameHandler } from './handler.ts'
+import { createExternalImageLoader } from './external-images.ts'
+import { imageTransport } from './external-transport.ts'
 
 let handler: ReturnType<typeof createGameHandler> | undefined
 function keys(name: string) {
@@ -30,7 +32,7 @@ Deno.serve(async (request, connection) => {
           return result
         },
         action: (action, input) => call('game_engine_action', { p_action: action, p_input: input }),
-      })
+      }, createExternalImageLoader(imageTransport))
     }
     let sourceAddress: string | undefined
     try { sourceAddress = connection?.remoteAddr?.hostname } catch {}

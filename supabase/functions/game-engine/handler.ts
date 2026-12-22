@@ -2,6 +2,7 @@ import { deriveToken, hashToken, validToken } from '../room-system/crypto.ts'
 import { readBody, RoomError, safeLobby } from '../room-system/handler.ts'
 import type { Backend, HandlerConfig, RateLimitRequest } from '../room-system/handler.ts'
 import { privateImageMime } from './images.ts'
+import type { ExternalImage } from './external-images.ts'
 
 type Payload = Record<string, unknown>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -14,6 +15,9 @@ const errors: Record<string, [number, string]> = {
   INVALID_STATE: [409, '目前遊戲狀態不允許此操作。'], STALE_STATE: [409, '遊戲狀態已更新，請重新取得狀態後操作。'],
   CONFIRM_REQUIRED: [400, '請明確確認重置自己的歷史。'], GAME_ACTIVE: [409, '請先結束進行中的遊戲，才能重置歷史。'],
   RATE_LIMITED: [429, '操作太頻繁，請稍後再試。'], INTERNAL_ERROR: [500, '遊戲服務暫時無法處理。'],
+  IMAGE_SOURCE_UNAVAILABLE: [502, '圖片來源暫時無法使用，請稍後重試。'],
+  IMAGE_SOURCE_TIMEOUT: [504, '圖片來源回應逾時，請稍後重試。'],
+  IMAGE_SOURCE_RATE_LIMITED: [429, '圖片來源暫時限流，請稍後重試。'],
 }
 
 function ensure(condition: unknown): asserts condition { if (!condition) throw new RoomError('INVALID_INPUT') }
@@ -37,7 +41,7 @@ function safeState(data: Payload, host: boolean) {
   }
 }
 
-export function createGameHandler(config: HandlerConfig, backend: Backend) {
+export function createGameHandler(config: HandlerConfig, backend: Backend, externalImage?: (image: ExternalImage) => Promise<{ bytes: Uint8Array; mime: string }>) {
   if (!/^[0-9a-fA-F]{64}$/.test(config.signingKey) || /^(.)\1+$/.test(config.signingKey) || !config.publishableKeys.length || !config.origins.length || config.origins.some(origin => { const url = new URL(origin); return url.origin !== origin || !(url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) })) throw new RoomError('SERVICE_UNAVAILABLE')
   return async (request: Request, connection?: { sourceAddress?: string }) => {
     const origin = request.headers.get('origin') ?? ''
@@ -85,6 +89,14 @@ export function createGameHandler(config: HandlerConfig, backend: Backend) {
         ...(allowed.includes('questionId') ? { question_id: input.questionId } : {}),
       })
       if (action === 'get-question-image') {
+        if (result?.imageSource === 'external_url') {
+          if (!externalImage || !result.external || typeof result.external !== 'object') throw new RoomError('IMAGE_SOURCE_UNAVAILABLE')
+          const image = await externalImage(result.external as unknown as ExternalImage)
+          if (!['image/jpeg', 'image/webp'].includes(image.mime) || !privateImageMime(image.bytes)) throw new RoomError('IMAGE_SOURCE_UNAVAILABLE')
+          headers.set('Content-Type', image.mime)
+          headers.set('Content-Disposition', `inline; filename="photo.${image.mime === 'image/jpeg' ? 'jpg' : 'webp'}"`)
+          return new Response(image.bytes as Uint8Array<ArrayBuffer>, { status: 200, headers })
+        }
         ensure(typeof result?.png === 'string' && result.png.length <= 710000)
         const bytes = Uint8Array.from(atob(result.png.replace(/\s/g, '')), character => character.charCodeAt(0))
         const mime = privateImageMime(bytes)
@@ -97,6 +109,7 @@ export function createGameHandler(config: HandlerConfig, backend: Backend) {
     } catch (cause) {
       const code = cause instanceof RoomError && cause.code in errors ? cause.code : 'INTERNAL_ERROR'
       const [status, message] = errors[code]
+      if (code === 'IMAGE_SOURCE_RATE_LIMITED') headers.set('Retry-After', '60')
       return new Response(JSON.stringify({ error: { code, message } }), { status, headers })
     }
   }

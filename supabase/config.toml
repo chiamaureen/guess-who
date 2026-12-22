@@ -422,3 +422,7 @@ import_map = "./functions/deno.json"
 [functions.game-engine]
 verify_jwt = false
 import_map = "./functions/deno.json"
+
+[functions.question-admin]
+verify_jwt = false
+import_map = "./functions/deno.json"

@@ -1,0 +1,137 @@
+.qa-admin {
+  max-width: 1120px;
+  margin: auto;
+  padding: clamp(18px, 4vw, 54px);
+  overflow-wrap: anywhere;
+  color: #141414;
+}
+.qa-admin :is(header, nav, .qa-row) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.qa-admin header {
+  border-bottom: 3px solid;
+  padding-bottom: 18px;
+  margin-bottom: 24px;
+  font-weight: 900;
+}
+.qa-admin header a {
+  font-size: 24px;
+  letter-spacing: -1px;
+  margin-right: auto;
+}
+.qa-admin h1 {
+  font-size: clamp(34px, 5vw, 60px);
+  letter-spacing: -0.05em;
+  font-weight: 900;
+  margin: 24px 0;
+}
+.qa-admin h2 {
+  font-size: 22px;
+  font-weight: 800;
+}
+.qa-admin :is(button, input, select, textarea) {
+  border: 1.5px solid #171717;
+  background: white;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font: inherit;
+  max-width: 100%;
+}
+.qa-admin button {
+  cursor: pointer;
+  font-weight: 700;
+}
+.qa-admin button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.qa-admin button:is(:hover, [aria-pressed='true']) {
+  background: #151515;
+  color: white;
+}
+.qa-admin .primary {
+  background: #dcff39;
+  color: black;
+}
+.qa-admin label,
+.qa-admin p {
+  display: block;
+  margin: 14px 0;
+}
+.qa-admin :is(input:not([type='checkbox']), select, textarea, progress) {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  accent-color: #191919;
+}
+.qa-admin :is(article, .qa-login) {
+  padding: 22px;
+  border: 2px solid;
+  border-radius: 18px;
+  background: white;
+  margin-top: 14px;
+}
+.qa-admin .qa-login {
+  max-width: 440px;
+  margin: 8vh auto;
+  box-shadow: 7px 7px #171717;
+}
+.qa-login button {
+  width: 100%;
+  margin: 14px 0;
+}
+.qa-admin .qa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.qa-grid strong {
+  font-size: 46px;
+}
+.qa-grid article:nth-child(4n + 1) {
+  background: #dcff39;
+}
+.qa-grid article:nth-child(4n + 3) {
+  background: #d7ccff;
+}
+.qa-admin .qa-row b {
+  margin-right: auto;
+}
+.qa-admin .qa-editor {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 32px;
+}
+.qa-editor section,
+.qa-admin fieldset {
+  min-width: 0;
+}
+.qa-editor img,
+.qa-placeholder {
+  display: grid;
+  place-items: center;
+  background: #eee;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 18px;
+}
+.qa-editor a {
+  text-decoration: underline;
+}
+.qa-admin [role='alert'] {
+  background: #ffdad4;
+  padding: 16px;
+}
+@media (max-width: 680px) {
+  .qa-admin .qa-editor {
+    grid-template-columns: 1fr;
+  }
+  .qa-admin nav button {
+    font-size: 14px;
+    padding: 9px;
+  }
+}
