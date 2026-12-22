@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { createServer } from 'vite'
 import { createGameFixture } from '../supabase/tests/game-fixture.mjs'
@@ -20,12 +19,6 @@ const server = await createServer({
 })
 let browser
 try {
-  await db.exec(
-    await readFile(
-      new URL('../supabase/migration-drafts/20261222000000_question_admin.sql', import.meta.url),
-      'utf8',
-    ),
-  )
   await db.query('insert into public.question_admins values ($1)', [actor])
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port

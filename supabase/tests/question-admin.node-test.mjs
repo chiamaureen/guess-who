@@ -1,15 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { createGameFixture } from './game-fixture.mjs'
 
 test('admin grants, revision checks, atomic review, deduplication and non-destructive disable', async (t) => {
   const { database: db } = await createGameFixture()
   t.after(() => db.close())
-  await db.exec(
-    await readFile(new URL('../migration-drafts/20261222000000_question_admin.sql', import.meta.url), 'utf8'),
-  )
   const actor = crypto.randomUUID()
   const call = (op, payload = {}, role = 'service_role') =>
     db.transaction(async (tx) => {
