@@ -1,3 +1,4 @@
+import { BatchWikipediaImport } from '../components/BatchWikipediaImport'
 import { PendingReviews } from '../components/PendingReviews'
 import { WikipediaImport } from '../components/WikipediaImport'
 import { downloadPhoto, type WikiPerson } from '../services/wikipedia'
@@ -36,7 +37,7 @@ const actions: Record<string, string> = {
   disableLegacy: '停用既有人物',
 }
 const tabs = ['總覽', '待審核', '草稿與退回', '正式題庫', '操作紀錄'] as const
-type Tab = (typeof tabs)[number] | '新增人物' | '詳細資料' | '從維基百科匯入'
+type Tab = (typeof tabs)[number] | '新增人物' | '詳細資料' | '從維基百科匯入' | '批次維基百科匯入'
 export default function AdminPage() {
   const [wiki, setWiki] = useState<WikiPerson>()
   const [imported, setImported] = useState<File>()
@@ -201,6 +202,9 @@ export default function AdminPage() {
               <button aria-pressed={tab === '從維基百科匯入'} onClick={() => navigate('從維基百科匯入')}>
                 從維基百科匯入
               </button>
+              <button aria-pressed={tab === '批次維基百科匯入'} onClick={() => navigate('批次維基百科匯入')}>
+                批次維基百科匯入
+              </button>
               <button className="primary" onClick={() => navigate('新增人物')}>
                 ＋ 新增人物
               </button>
@@ -243,6 +247,8 @@ export default function AdminPage() {
                   </article>
                 ))}
               </>
+            ) : tab === '批次維基百科匯入' ? (
+              <BatchWikipediaImport bank={bank} onBank={setBank} run={run} />
             ) : tab === '從維基百科匯入' && !wiki ? (
               <WikipediaImport onImport={setWiki} />
             ) : tab === '新增人物' || tab === '詳細資料' || wiki ? (

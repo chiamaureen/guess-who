@@ -303,3 +303,21 @@
     gap: 12px;
   }
 }
+.batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.batch-actions h2 {
+  margin-right: auto;
+}
+.batch-entry a {
+  text-decoration: underline;
+}
+.batch-entry .qa-editor {
+  margin-top: 16px;
+}
+.batch-entry select {
+  text-overflow: ellipsis;
+}

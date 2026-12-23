@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
@@ -53,9 +54,17 @@ test('admin grants, revision checks, atomic review, deduplication and non-destru
   assert.ok(published.image_attribution.includes(details.source))
   const duplicate = await call('submit', { details, photo })
   await assert.rejects(call('approve', { ...review, ...duplicate, revision: 1 }), /DUPLICATE/)
+  assert.equal(await call('photo', { id, revision: 5 }), photo)
   await call('disable', { ...review, revision: 5 })
+  assert.equal(await call('photo', { id, revision: 6 }), photo)
   assert.equal((await call('list')).groups[0].count, 0)
   await call('restore', { ...review, revision: 6 })
+  assert.equal(await call('photo', { id, revision: 7 }), photo)
+  await assert.rejects(db.exec('delete from public.game_image_assets'), /foreign key/)
+  await assert.rejects(
+    db.exec('update public.question_submissions set photo=null where person_id is null'),
+    /submission_image_location/,
+  )
   const { events } = await call('list')
   assert.equal(events.length, 8)
   assert.ok(events.every((event) => event.note === ''))
@@ -186,6 +195,14 @@ test('batch decisions are atomic, versioned and scoped to pending rows', async (
   assert.deepEqual(await call('bulkReject', { rows: [c, d], note: '請更換圖片' }), { count: 2 })
   const result = await call('list')
   assert.equal(result.catalog.length, 2)
+  assert.equal(
+    (
+      await db.query(`select count(*)::int n from public.question_submissions s
+    join public.game_image_assets a on a.id=s.game_image_id and a.celebrity_id=s.person_id
+    where s.photo is null`)
+    ).rows[0].n,
+    2,
+  )
   assert.equal(result.items.filter((i) => i.state === 'rejected' && i.reason === '請更換圖片').length, 2)
   assert.equal(result.events.length, 8)
   const duplicate = await create(0)
@@ -193,4 +210,51 @@ test('batch decisions are atomic, versioned and scoped to pending rows', async (
   await assert.rejects(call('bulkApprove', { rows: [fresh, duplicate] }), /DUPLICATE/)
   assert.equal((await call('list')).catalog.length, 2)
   assert.equal((await call('list')).items.filter((i) => i.state === 'pending').length, 2)
+})
+
+test('shared image upgrade rejects mismatches, keeps pending bytes and preserves approved and disabled previews', async (t) => {
+  const filename = '20261222040000_shared_game_image.sql'
+  const { database: db } = await createGameFixture(undefined, { beforeMigration: filename })
+  t.after(() => db.close())
+  const sql = await readFile(new URL('../migrations/' + filename, import.meta.url), 'utf8')
+  const actor = crypto.randomUUID()
+  await db.query('insert into public.question_admins values ($1)', [actor])
+  const image = async (background) =>
+    sharp({ create: { width: 64, height: 64, channels: 3, background } })
+      .webp()
+      .toBuffer()
+  const photo = await image('red')
+  const other = await image('green')
+  await db.exec(`
+    insert into public.celebrities(name_zh,subject_type,image_url,image_source,image_author,image_license,image_attribution,is_approved)
+    select 'fixture'||n,'real_person','https://example.org/a','https://example.org/b','fixture','fixture','fixture',n=1
+    from generate_series(1,2) n`)
+  await db.query(
+    'insert into public.game_image_assets(celebrity_id,png,is_approved) select id,$1,true from public.celebrities',
+    [photo],
+  )
+  await db.query(
+    `insert into public.question_submissions(state,details,person_id,photo)
+    select case when is_approved then 'approved' else 'disabled' end,'{}',id,$1 from public.celebrities`,
+    [other],
+  )
+  await db.query("insert into public.question_submissions(state,details,photo) values ('pending','{}',$1)", [
+    other,
+  ])
+  await assert.rejects(db.exec(sql), /SHARED_IMAGE_MISMATCH/)
+  await db.exec('ROLLBACK')
+  await db.query('update public.question_submissions set photo=$1 where person_id is not null', [photo])
+  await db.exec(sql)
+  const results = await db.query(
+    `select state, photo is null shared, game_image_id is not null linked,
+    public.question_admin_action($1,'photo',jsonb_build_object('id',id,'revision',1)) as preview
+    from public.question_submissions`,
+    [actor],
+  )
+  assert.equal(results.rows.length, 3)
+  for (const row of results.rows) {
+    assert.equal(row.shared, row.state !== 'pending')
+    assert.equal(row.linked, row.shared)
+    assert.equal(row.preview, (row.shared ? photo : other).toString('base64'))
+  }
 })

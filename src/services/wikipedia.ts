@@ -39,6 +39,11 @@ export function parseArticle(link: string) {
   return { host: host[1] + '.wikipedia.org', title }
 }
 
+export class WikiRateLimit extends Error {
+  constructor() {
+    super('維基服務暫時限流，已停止查詢，請稍後再試。')
+  }
+}
 const options = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' } as const
 async function api<T>(host: string, params: Record<string, string>): Promise<T> {
   const query = new URLSearchParams({ format: 'json', formatversion: '2', origin: '*', ...params })
@@ -46,9 +51,10 @@ async function api<T>(host: string, params: Record<string, string>): Promise<T> 
     ...options,
     signal: AbortSignal.timeout(12000),
   })
-  if (response.status === 429) throw new Error('維基服務暫時限流，請稍後再試。')
+  if (response.status === 429) throw new WikiRateLimit()
   if (!response.ok) throw new Error('無法讀取維基資料，請稍後再試。')
   const data = await response.json()
+  if (data.error?.code === 'ratelimited') throw new WikiRateLimit()
   if (data.error) throw new Error('維基服務無法完成查詢，請確認網址或稍後再試。')
   return data
 }
@@ -120,7 +126,60 @@ export async function lookupPerson(link: string): Promise<WikiPerson> {
     converttitles: '1',
     titles: title,
   })
-  const page = data.query.pages[0]
+  return readWikiPage(host, data.query.pages[0])
+}
+
+export interface WikiCandidate extends Page {
+  host: string
+  index: number
+  description?: string
+}
+
+export function splitNames(input: string) {
+  const seen = new Set<string>()
+  return input
+    .split(/[\n、,，;；]+/)
+    .map((value) => value.trim())
+    .filter((name) => {
+      const key = name.normalize('NFKC').toLowerCase()
+      if (!key || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
+export async function searchName(name: string): Promise<WikiCandidate[]> {
+  const host = /[\u3400-\u9fff]/.test(name) ? 'zh.wikipedia.org' : 'en.wikipedia.org'
+  const result = await api<{ query?: { pages: WikiCandidate[] } }>(host, {
+    action: 'query',
+    generator: 'search',
+    gsrsearch: name,
+    gsrlimit: '6',
+    gsrnamespace: '0',
+    prop: 'pageprops|pageimages|description',
+    piprop: 'name',
+    pilicense: 'free',
+  })
+  return (result.query?.pages ?? [])
+    .filter(
+      (p) =>
+        p.ns === 0 &&
+        p.pageprops?.disambiguation === undefined &&
+        /^Q[1-9]\d*$/.test(p.pageprops?.wikibase_item ?? ''),
+    )
+    .map((p) => ({ ...p, host }))
+    .sort((a, b) => a.index - b.index)
+}
+
+export function exactCandidate(name: string, candidates: WikiCandidate[]) {
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase().replace(/[_ ]+/g, ' ')
+  const matches = candidates.filter(
+    (p) => normalize(p.title.replace(/\s*\([^()]*\)\s*$/, '')) === normalize(name),
+  )
+  return matches.length === 1 && normalize(matches[0].title) === normalize(name) ? matches[0] : undefined
+}
+
+export async function readWikiPage(host: string, page: Page): Promise<WikiPerson> {
   const qid = page?.pageprops?.wikibase_item
   if (page?.ns !== 0 || page.pageprops?.disambiguation !== undefined || !qid || !/^Q[1-9]\d*$/.test(qid))
     throw new Error('找不到對應的 Wikidata QID，請改貼人物條目，避免消歧義頁。')
@@ -148,13 +207,15 @@ export async function lookupPerson(link: string): Promise<WikiPerson> {
       labels.zh?.value ??
       person.name
     person.english = labels.en?.value ?? person.english
-  } catch {
+  } catch (error) {
+    if (error instanceof WikiRateLimit) throw error
     person.warning = '無法取得多語名稱，請手動確認中英文姓名。'
   }
   if (page.pageimage) {
     try {
       person.image = await lookupImage(page.pageimage)
-    } catch {
+    } catch (error) {
+      if (error instanceof WikiRateLimit) throw error
       person.warning = [person.warning, '圖片資料暫時無法讀取，可改用自行上傳。'].filter(Boolean).join(' ')
     }
   }
@@ -164,6 +225,7 @@ export async function lookupPerson(link: string): Promise<WikiPerson> {
 export async function downloadPhoto(image: WikiImage) {
   if (!commonsUpload(image.preview)) throw new Error('圖片來源無效。')
   const response = await fetch(image.preview, { ...options, signal: AbortSignal.timeout(20000) })
+  if (response.status === 429) throw new WikiRateLimit()
   const type = response.headers.get('content-type')?.split(';')[0]
   if (!response.ok || !response.body || !type || !['image/png', 'image/jpeg', 'image/webp'].includes(type))
     throw new Error('無法下載維基圖片，請稍後再試或自行上傳。')

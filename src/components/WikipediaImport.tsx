@@ -19,7 +19,7 @@ export function WikipediaImport({ onImport }: { onImport: (person: WikiPerson) =
           if (form.current) onImport(person)
         } catch (e) {
           setError(
-            e instanceof Error && e.constructor === Error
+            e instanceof Error && !(e instanceof TypeError) && !(e instanceof DOMException)
               ? e.message
               : '查詢失敗，請確認網路連線或稍後再試。',
           )

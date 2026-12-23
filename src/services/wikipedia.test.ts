@@ -1,5 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { lookupPerson, parseArticle } from './wikipedia'
+import {
+  lookupPerson,
+  parseArticle,
+  splitNames,
+  exactCandidate,
+  searchName,
+  WikiRateLimit,
+} from './wikipedia'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -36,13 +43,37 @@ it('retains editable article data when labels and image are unavailable', async 
 it('refuses disambiguation pages', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({
-          query: { pages: [{ ns: 0, pageprops: { wikibase_item: 'Q123', disambiguation: '' } }] },
-        }),
-      ),
+    vi.fn().mockResolvedValue(
+      Response.json({
+        query: { pages: [{ ns: 0, pageprops: { wikibase_item: 'Q123', disambiguation: '' } }] },
+      }),
+    ),
   )
   await expect(lookupPerson('https://zh.wikipedia.org/wiki/人')).rejects.toThrow('消歧義')
+})
+
+it('splits Chinese and English lists without splitting multi-word names', () => {
+  expect(splitNames(' 周杰倫、蔡依林，周杰倫\nRyan Gosling\nryan gosling ')).toEqual([
+    '周杰倫',
+    '蔡依林',
+    'Ryan Gosling',
+  ])
+})
+it('requires a choice for competing name variants and unrelated search matches', async () => {
+  const pages = ['王建民', '王建民 (作曲家)', '王建民 (消歧義)'].map((title, index) => ({
+    title,
+    index,
+    ns: 0,
+    pageprops: { wikibase_item: 'Q' + (index + 1), ...(index === 2 ? { disambiguation: '' } : {}) },
+  }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ query: { pages } })))
+  const choices = await searchName('王建民')
+  expect(choices).toHaveLength(2)
+  expect(exactCandidate('王建民', choices)).toBeUndefined()
+  expect(exactCandidate('其他', choices)).toBeUndefined()
+  expect(exactCandidate('王建民', choices.slice(0, 1))).toBe(choices[0])
+})
+it('reports rate limits separately so the import can stop', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })))
+  await expect(searchName('Ryan Gosling')).rejects.toBeInstanceOf(WikiRateLimit)
 })

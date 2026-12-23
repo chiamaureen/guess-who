@@ -38,10 +38,36 @@ try {
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(5000)
+  let failOnce = true
   await page.route('**/*', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     if (url.origin === origin) return route.continue()
+    if (url.searchParams.get('generator') === 'search' && url.origin === 'https://zh.wikipedia.org') {
+      const name = url.searchParams.get('gsrsearch')
+      const candidate = (title, qid, index) => ({
+        ns: 0,
+        title,
+        index,
+        pageprops: { wikibase_item: qid },
+        description: '範例歌手',
+      })
+      const pages =
+        name === '甲歌手'
+          ? [{ ...candidate('甲歌手', 'Q1101', 1), pageimage: 'Example.jpg' }]
+          : name === '乙歌手'
+            ? [candidate('乙歌手 (演員)', 'Q1102', 1), candidate('乙歌手 (歌手)', 'Q1103', 2)]
+            : []
+      return route.fulfill({ json: { query: { pages } } })
+    }
+    if (url.origin === 'https://www.wikidata.org' && url.searchParams.get('ids')?.startsWith('Q11')) {
+      const id = url.searchParams.get('ids')
+      return route.fulfill({
+        json: {
+          entities: { [id]: { labels: { 'zh-tw': { value: id === 'Q1101' ? '甲歌手' : '乙歌手' } } } },
+        },
+      })
+    }
     if (url.origin === 'https://zh.wikipedia.org')
       return route.fulfill({
         json: {
@@ -99,6 +125,10 @@ try {
       })
     if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204 })
     if (url.pathname !== '/functions/v1/question-admin') return route.abort()
+    if (failOnce && req.postDataJSON()?.payload?.details?.qid === 'Q1103') {
+      failOnce = false
+      return route.fulfill({ status: 409, json: { error: 'INVALID' } })
+    }
     const response = await handleAdmin(
       new Request(req.url(), {
         method: req.method(),
@@ -318,8 +348,8 @@ try {
   await page.getByText('已通過 2 筆題目。').waitFor()
   await db.exec(`
     INSERT INTO public.question_submissions(state,details,photo)
-    SELECT 'pending',details||jsonb_build_object('name','退回測試'||n),photo
-    FROM public.question_submissions CROSS JOIN generate_series(1,2) n
+    SELECT 'pending',details||jsonb_build_object('name','退回測試'||n),a.png
+    FROM public.question_submissions s JOIN public.game_image_assets a ON a.id=s.game_image_id CROSS JOIN generate_series(1,2) n
     WHERE details->>'qid'='Q888'
   `)
   await click('重新整理')
@@ -332,6 +362,36 @@ try {
   await click('草稿與退回')
   await click('查看')
   await page.getByText('原因 · 圖片不清楚').waitFor()
+  await click('批次維基百科匯入')
+  await page.getByLabel(/人物名單/).fill('甲歌手\n乙歌手\n甲歌手\n找不到')
+  await page.getByRole('combobox', { name: '統一分組' }).selectOption({ index: 1 })
+  await click('批次查詢')
+  await page.getByText('查無條目，請修改人名再查詢。').waitFor()
+  const entries = page.locator('.batch-entry')
+  assert.equal(await entries.count(), 3)
+  await entries.nth(0).getByRole('img').waitFor()
+  await entries.nth(1).getByRole('combobox').selectOption('Q1103')
+  await entries
+    .nth(1)
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'manual.png', mimeType: 'image/png', buffer })
+  for (const [label, value] of [
+    ['作者', '測試者'],
+    ['來源頁面', 'https://example.org/page'],
+    ['原始圖片網址', 'https://example.org/manual'],
+  ]) {
+    await entries.nth(1).getByLabel(label, { exact: true }).fill(value)
+  }
+  await entries.nth(1).getByRole('img').waitFor()
+  await fits()
+  await click('批次送審 2 筆')
+  await page.getByText(/本次已送審 1 筆/).waitFor()
+  await page.getByText(/請檢查圖片、來源/).waitFor()
+  await click('批次送審 1 筆')
+  await page.getByText('已送審', { exact: true }).nth(1).waitFor()
+  assert.equal(await page.getByText('已送審', { exact: true }).count(), 2)
+  await click('待審核 2')
+  assert.equal(await pendingTable.locator('tbody tr').count(), 2)
   await click('登出')
   await page.getByLabel('電子信箱').waitFor()
   console.log('PASS isolated admin Chrome 390px + desktop, upload, review, publication and logout')
