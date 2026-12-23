@@ -11,6 +11,7 @@ import { ArrowUpRight } from "../components/ArrowUpRight";
 export function CreateRoomPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
+  const [retryCompetition, setRetryCompetition] = useState(false);
   const [savedCodes, setSavedCodes] = useState<string[]>([]);
   const [storageError, setStorageError] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState(false);
@@ -20,7 +21,7 @@ export function CreateRoomPage() {
   useEffect(() => {
     try {
       const request = roomService.pendingCreation();
-      if (request) { setPending(true); setSelected(request.groupIds ?? []); }
+      if (request) { setRetryCompetition(request.mode === "competition"); setPending(true); setSelected(request.groupIds ?? []); }
       setSavedCodes(roomService.savedCodes());
     } catch (cause) { setStorageError(cause instanceof Error ? cause.message : "無法讀取本機身分。"); }
   }, []);
@@ -43,7 +44,24 @@ export function CreateRoomPage() {
       </p>
       {/* <p className="mock-label">分類來自 Supabase · 遊戲需要後端引擎與足夠的已審核題庫</p> */}
       {savedCodes.length > 0 && <div className="saved-rooms"><p>繼續已保存的房間：</p>{savedCodes.map(code => <Link key={code} to={`/room/${code}`}>{code} <ArrowUpRight /></Link>)}</div>}
-      {pending && <p className="feedback" role="status">上次建立結果尚待確認，重試會沿用原分類與請求，不會另開房間。</p>}
+      {((import.meta.env.DEV && import.meta.env.VITE_ENABLE_COMPETITION === "true") || retryCompetition) && (
+        <button type="button" className="button button-outline button-static"
+          disabled={action.loading || !!storageError || (pending && !retryCompetition)}
+          onClick={() => void action.run(async () => {
+            try {
+              const state = await roomService.create("competition");
+              void navigate(`/room/${state.room.code}`);
+              return "";
+            } finally {
+              const request = roomService.pendingCreation();
+              setRetryCompetition(request?.mode === "competition");
+              setPending(!!request);
+            }
+          })}>
+          {retryCompetition ? "確認上次競賽建房結果" : "建立雙隊競賽房間"}
+        </button>
+      )}
+      {pending && !retryCompetition && <p className="feedback" role="status">上次建立結果尚待確認，重試會沿用原模式與請求，不會另開房間。</p>}
       {loading && <p className="feedback" role="status">正在讀取分類…</p>}
       <Feedback error={error || storageError} message="" />
       {error && <button type="button" className="button button-outline button-static" onClick={retry}>重試讀取分類</button>}
@@ -100,9 +118,9 @@ export function CreateRoomPage() {
           </p>
           <MagneticButton
             icon="↗"
-            disabled={action.loading || loading || !!error || !!storageError || (!selected.length && !pending)}
+            disabled={retryCompetition || action.loading || loading || !!error || !!storageError || (!selected.length && !pending)}
           >
-            {action.loading ? "建立中…" : pending ? "確認上次建立結果" : "建立房間"}
+            {action.loading ? "建立中…" : pending && !retryCompetition ? "確認上次建立結果" : "建立房間"}
           </MagneticButton>
         </div>
         <Feedback error={action.error} message={action.message} />

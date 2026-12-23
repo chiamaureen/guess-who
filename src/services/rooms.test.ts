@@ -176,3 +176,36 @@ describe('room API contracts', () => {
     expect(options.headers['x-room-token']).toBe(hostToken)
   })
 })
+
+it('retries competition creation after reload with the same key and restores the match', async () => {
+  const { service, api, options } = fixture()
+  const competition = { matchId: '40000000-0000-4000-8000-000000000001', matchNumber: 1 }
+  const original = api.getMockImplementation()!
+  let lost = true
+  api.mockImplementation(async (...args) => {
+    if (args[0] === 'create-room' && lost) {
+      lost = false
+      throw new Error('offline')
+    }
+    return { ...await original(...args), competition }
+  })
+  await expect(service.create('competition')).rejects.toThrow('offline')
+  const refreshed = createRoomService(options)
+  expect(refreshed.pendingCreation()?.mode).toBe('competition')
+  const state = await refreshed.create('competition')
+  const calls = api.mock.calls.filter(([action]) => action === 'create-room')
+  expect(calls.map(call => call[1])).toEqual(Array(2).fill({ mode: 'competition', requestKey: calls[0][1].requestKey }))
+  expect((await createRoomService(options).getState(state.room.code)).competition).toEqual(competition)
+})
+
+it('allows legacy creation after a legacy server rejects competition mode', async () => {
+  const { service, api } = fixture()
+  const original = api.getMockImplementation()!
+  api.mockImplementation(async (...args) => {
+    if (args[0] === 'create-room' && args[1].mode) throw new RoomApiError('INVALID_INPUT', 400, 'unsupported')
+    return original(...args)
+  })
+  await expect(service.create('competition')).rejects.toThrow('unsupported')
+  expect(service.pendingCreation()).toBeUndefined()
+  expect((await service.create([categoryId])).competition).toBeUndefined()
+})

@@ -12,6 +12,7 @@ export interface QuestionGroup extends Category {
 }
 
 export interface LobbyState {
+  competition?: { matchId: string; matchNumber: number }
   room: { id: string; code: string; status: 'waiting' | 'playing' | 'finished'; currentQuestion: number; totalQuestions: 15; expiresAt: string }
   categories: Category[]
   players: { id: string; nickname: string; joinedAt: string }[]

@@ -90,7 +90,9 @@ export function safeLobby(data: Payload) {
   const room = data.room as Payload
   const viewer = data.viewer as Payload
   assertInput(room && viewer && Array.isArray(data.categories) && Array.isArray(data.players))
+  const match = data.competition as Payload | undefined
   return {
+    ...(match ? { competition: { matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: room.id, code: room.code, status: room.status, currentQuestion: room.currentQuestion, totalQuestions: room.totalQuestions, expiresAt: room.expiresAt },
     categories: (data.categories as Payload[]).map(category => ({ id: category.id, name: category.name, slug: category.slug })),
     players: (data.players as Payload[]).map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })),
@@ -164,16 +166,18 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
           data = input.mode === 'revoke' ? { revoked: result.revoked } : { hostId: result.hostId }
         }
       } else if (action === 'create-room') {
-        fields(input, ['categoryIds', 'groupIds', 'requestKey'])
+        const competition = input.mode === 'competition'
+        fields(input, competition ? ['mode', 'requestKey'] : ['categoryIds', 'groupIds', 'requestKey'])
         if (!host || roomToken || player) throw new RoomError('UNAUTHORIZED')
         const grouped = Object.hasOwn(input, 'groupIds')
         const selected = grouped ? input.groupIds : input.categoryIds
-        assertInput(!(grouped && Object.hasOwn(input,'categoryIds')) && validNonce(input.requestKey) && Array.isArray(selected) && selected.length >= 1 && selected.length <= (grouped ? 8 : 32) && selected.every(value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) && new Set(selected).size === selected.length)
+        assertInput(validNonce(input.requestKey))
+        if (!competition) assertInput(!(grouped && Object.hasOwn(input,'categoryIds')) && Array.isArray(selected) && selected.length >= 1 && selected.length <= (grouped ? 8 : 32) && selected.every(value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) && new Set(selected).size === selected.length)
         if (grouped && !backend.groupAction) throw new RoomError('SERVICE_UNAVAILABLE')
         const controlToken = `gw_room_${await deriveToken(host, 'room', input.requestKey)}`
         let result: Payload | undefined
         for (let attempt = 0; attempt < 8; attempt++) {
-          try { result = await (grouped ? backend.groupAction! : backend.action)(action, { ...credentials, ...(grouped ? { group_ids: selected } : { category_ids: selected }), room_token_hash: await hashToken('room', controlToken), room_code: randomRoomCode() }); break }
+          try { result = await (grouped ? backend.groupAction! : backend.action)(action, { ...credentials, ...(competition ? { mode: 'competition' } : grouped ? { group_ids: selected } : { category_ids: selected }), room_token_hash: await hashToken('room', controlToken), room_code: randomRoomCode() }); break }
           catch (error) { if (!(error instanceof RoomError) || error.code !== 'ROOM_CODE_COLLISION') throw error }
         }
         if (!result) throw new RoomError('INTERNAL_ERROR')

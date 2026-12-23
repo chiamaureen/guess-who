@@ -49,7 +49,12 @@ export function parseLobby(value: unknown): LobbyState {
   if (!value || typeof value !== 'object') throw new Error('房間資料格式錯誤。')
   const data = value as LobbyState
   if (!data.room || typeof data.room.id !== 'string' || !/^[A-Z0-9]{6}$/.test(data.room.code) || !['waiting', 'playing', 'finished'].includes(data.room.status) || data.room.totalQuestions !== 15 || !Number.isInteger(data.room.currentQuestion) || data.room.currentQuestion < 0 || data.room.currentQuestion > 15 || !Number.isFinite(Date.parse(data.room.expiresAt)) || !data.viewer || !['host', 'player'].includes(data.viewer.role) || typeof data.viewer.id !== 'string' || !Array.isArray(data.categories) || !Array.isArray(data.players) || !data.categories.every(category => typeof category.id === 'string' && typeof category.name === 'string' && typeof category.slug === 'string') || !data.players.every(player => typeof player.id === 'string' && typeof player.nickname === 'string' && typeof player.joinedAt === 'string')) throw new Error('房間資料格式錯誤，請重新整理。')
-  return { room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
+  const match = data.competition
+  if (match !== undefined && (!match || typeof match.matchId !== 'string' ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(match.matchId) ||
+      !Number.isSafeInteger(match.matchNumber) || match.matchNumber < 1)) throw new Error('競賽場次格式錯誤。')
+  return { ...(match ? { competition: { matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
+    room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
 }
 
 export function invitationUrl(code: string, baseUrl: string, origin: string) {
