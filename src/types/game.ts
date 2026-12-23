@@ -12,7 +12,7 @@ export interface QuestionGroup extends Category {
 }
 
 export interface LobbyState {
-  competition?: { matchId: string; matchNumber: number }
+  competition?: { teamNames: string[]; palette: number; paired: boolean; matchId: string; matchNumber: number }
   room: { id: string; code: string; status: 'waiting' | 'playing' | 'finished'; currentQuestion: number; totalQuestions: 15; expiresAt: string }
   categories: Category[]
   players: { id: string; nickname: string; joinedAt: string }[]
@@ -27,3 +27,10 @@ export interface JoinRoomInput {
 }
 
 export const QUESTIONS_PER_GAME = 15
+
+export interface CompetitionCapacity {
+  total: number
+  canStart: boolean
+  reason: string
+  groups: { name: string; available: number; eligibility: 'disabled' | 'empty' | 'random' | 'team' }[]
+}

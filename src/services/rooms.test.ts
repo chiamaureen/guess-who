@@ -179,7 +179,7 @@ describe('room API contracts', () => {
 
 it('retries competition creation after reload with the same key and restores the match', async () => {
   const { service, api, options } = fixture()
-  const competition = { matchId: '40000000-0000-4000-8000-000000000001', matchNumber: 1 }
+  const competition = { palette: 0, teamNames: ['藍隊', '橘隊'], paired: false, matchId: '40000000-0000-4000-8000-000000000001', matchNumber: 1 }
   const original = api.getMockImplementation()!
   let lost = true
   api.mockImplementation(async (...args) => {

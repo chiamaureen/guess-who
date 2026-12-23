@@ -1,13 +1,13 @@
-import { readFile } from 'node:fs/promises'
+import { applyCompetitionMigration, competitionMigration } from './competition-migration.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createGameFixture, seedGameFixtures } from './game-fixture.mjs'
 import { nonce, hashToken } from '../functions/room-system/crypto.ts'
 
 async function setup(t) {
-  const fixture = await createGameFixture()
+  const fixture = await createGameFixture(undefined, { beforeMigration: competitionMigration })
   t.after(() => fixture.close())
-  const migrate = async () => fixture.database.exec(await readFile(new URL('../migration-drafts/20261223010000_competition_rooms.sql', import.meta.url), 'utf8'))
+  const migrate = () => applyCompetitionMigration(fixture.database)
   const request = async (action, body, headers = {}) => {
     const response = await fixture.roomHandler(new Request('https://edge.invalid/' + action, {
       method: 'POST',
@@ -107,4 +107,113 @@ test('legacy play still ends at question 15 with the competition draft installed
       assert.equal((await rpc('game', 'finish-game', input)).room.status, 'finished')
     }
   }
+})
+
+async function competition(t) {
+  const ctx = await setup(t)
+  await ctx.migrate()
+  const { data } = await ctx.request('create-room', { mode: 'competition', requestKey: nonce() }, ctx.headers)
+  return { ...ctx, lookup: { roomCode: data.room.code }, match: data.competition,
+    control: { ...ctx.headers, 'x-room-token': data.hostToken } }
+}
+
+test('one anonymous display can pair, resume, leave and never control a match', async t => {
+  const { request, lookup, control } = await competition(t)
+  const input = { ...lookup, display: true, joinKey: nonce() }
+  const first = await request('join-room', input)
+  assert.equal(first.error, undefined)
+  assert.equal(first.data.hostToken, undefined)
+  assert.deepEqual(first.data.players, [])
+  assert.equal(first.data.competition.paired, true)
+  const session = { 'x-player-session': first.data.playerSession }
+  assert.ok((await request('join-room', input)).data.playerSession === first.data.playerSession)
+  assert.equal((await request('join-room', { ...input, joinKey: nonce() })).error.code, 'DISPLAY_TAKEN')
+  assert.equal((await request('get-room-state', lookup, control)).data.competition.paired, true)
+  assert.equal((await request('close-room', lookup, session)).error.code, 'UNAUTHORIZED')
+  assert.equal((await request('competition-capacity', lookup, session)).error.code, 'UNAUTHORIZED')
+  assert.equal((await request('get-room-state', lookup, session)).data.room.status, 'waiting')
+  assert.equal((await request('leave-room', lookup, session)).data.left, true)
+  assert.equal((await request('get-room-state', lookup, control)).data.competition.paired, false)
+  assert.equal((await request('join-room', { ...input, roomCode: '000000' })).error.code, 'ROOM_NOT_FOUND')
+})
+
+test('only the host edits stable team slots for the current match', async t => {
+  const { request, lookup, control, match } = await competition(t)
+  assert.equal(match.teamNames.length, 2)
+  assert.notEqual(...match.teamNames)
+  assert.ok([0,1,2,3].includes(match.palette))
+  const input = { ...lookup, matchId: match.matchId, names: ['台北', '新竹'] }
+  const save = await request('set-team-names', input, control)
+  assert.deepEqual(save.data.competition.teamNames, input.names)
+  const display = await request('join-room', { ...lookup, display: true, joinKey: nonce() })
+  const session = { 'x-player-session': display.data.playerSession }
+  assert.equal((await request('set-team-names', input, session)).error.code, 'UNAUTHORIZED')
+  assert.equal((await request('set-team-names', { ...input, names: ['A',' A '] }, control)).error.code, 'INVALID_INPUT')
+  assert.equal((await request('set-team-names', { ...input, matchId: crypto.randomUUID() }, control)).error.code, 'STALE_STATE')
+  const restored = await request('get-room-state', lookup, session)
+  assert.deepEqual(restored.data.competition.teamNames, input.names)
+  assert.equal(restored.data.competition.palette, match.palette)
+})
+
+test('capacity checks distinct eligible people, 2+2+1, host history and privacy', async t => {
+  const { request, lookup, control, database, headers } = await competition(t)
+  const check = async () => (await request('competition-capacity', lookup, control)).data
+  assert.equal((await request('competition-capacity', lookup, headers)).error.code, 'UNAUTHORIZED')
+  await seedGameFixtures(database, 17)
+  // 15 distinct people but B and C share the same two. One cannot fill even round one.
+  const add = (group, first, last) => database.query(`
+    INSERT INTO public.celebrity_question_groups
+    SELECT id,$1 FROM public.celebrities WHERE right(id::text,12)::int BETWEEN $2 AND $3`,
+    ['20000000-0000-4000-8000-' + String(group).padStart(12, '0'), first, last])
+  await add(1,1,13)
+  await add(2,14,15)
+  await add(3,14,15)
+  const low = await check()
+  assert.equal(low.total, 15)
+  assert.equal(low.canStart, false)
+  assert.equal(low.groups[3].available, 0)
+  assert.ok(!/60000000|SECRET|PRIVATE|members|mask|hash/.test(JSON.stringify(low)))
+  await add(3,16,16)
+  await add(4,17,17)
+  const limited = await check()
+  assert.equal(limited.groups[3].available, 1)
+  assert.equal(limited.groups[3].eligibility, 'random')
+  assert.equal(limited.canStart, false)
+  await add(2,7,12)
+  await add(3,1,6)
+  const valid = await check()
+  assert.equal(valid.canStart, true)
+  assert.equal(valid.total, 17)
+  assert.equal(valid.groups[1].eligibility, 'team')
+  assert.deepEqual(await check(), valid)
+  assert.equal((await database.query('SELECT count(*)::int AS n FROM public.host_question_history')).rows[0].n, 0)
+  await database.exec(`INSERT INTO public.host_question_history(host_id,celebrity_id)
+    SELECT h.id,c.id FROM public.hosts h CROSS JOIN public.celebrities c WHERE right(c.id::text,12)::int <= 3`)
+  assert.equal((await check()).canStart, false)
+  const other = (await request('host-session', { mode: 'bootstrap', bootstrapKey: nonce() })).data
+  const auth = { 'x-host-credential': other.credential }
+  const room = (await request('create-room', { mode: 'competition', requestKey: nonce() }, auth)).data
+  const otherCapacity = await request('competition-capacity', { roomCode: room.room.code }, { ...auth, 'x-room-token': room.hostToken })
+  assert.equal(otherCapacity.data.total, 17)
+  assert.equal(otherCapacity.data.canStart, true)
+  await database.exec('UPDATE public.celebrities SET is_approved=false WHERE right(id::text,12)::int=4; UPDATE public.game_image_assets SET is_approved=false WHERE right(celebrity_id::text,12)::int=5')
+  assert.equal((await check()).total, 12)
+})
+
+test('disabled topics are excluded and three remaining groups can cycle at exact 6+6+3 capacity', async t => {
+  const { request, lookup, control, database } = await competition(t)
+  await seedGameFixtures(database, 19)
+  await database.exec(`
+    INSERT INTO public.celebrity_question_groups
+      SELECT id, ('20000000-0000-4000-8000-00000000000' ||
+        CASE WHEN n <= 6 THEN 1 WHEN n <= 12 THEN 2 WHEN n <= 15 THEN 3 ELSE 4 END)::uuid
+      FROM (SELECT id, right(id::text,12)::int n FROM public.celebrities) people
+  `)
+  const result = (await request('competition-capacity', lookup, control)).data
+  assert.equal(result.canStart, true)
+  await database.exec("UPDATE public.question_groups SET is_active=false WHERE slug='taiwan-singers'")
+  const reduced = (await request('competition-capacity', lookup, control)).data
+  assert.equal(reduced.groups[3].eligibility, 'disabled')
+  assert.equal(reduced.total, 15)
+  assert.equal(reduced.canStart, true)
 })

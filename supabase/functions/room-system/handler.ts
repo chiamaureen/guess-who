@@ -1,3 +1,4 @@
+import { competitionCapacity } from './capacity.ts'
 import { deriveToken, hashToken, nonce, validNonce, validToken } from './crypto.ts'
 import { signRealtimeTicket } from './realtime.ts'
 
@@ -25,6 +26,8 @@ export interface HandlerConfig {
 }
 
 const errors: Record<string, [number, string]> = {
+  STALE_STATE: [409, '場次已變更，請重新整理。'],
+  DISPLAY_TAKEN: [409, '已有公共螢幕配對。'], NOT_COMPETITION: [409, '這不是競賽房間。'],
   INVALID_INPUT: [400, '輸入格式不正確。'], INVALID_CATEGORIES: [400, '請選擇有效且啟用的分類。'],
   INVALID_GROUPS: [400, '請選擇有效且開放的題庫分組。'], INSUFFICIENT_QUESTIONS: [409, '分組未使用的合格人物不足 15 位，請重新選擇或明確重置自己的歷史。'],
   UNAUTHORIZED: [401, '身分憑證無效或已撤銷，請重新加入。'], FORBIDDEN: [403, '你沒有這個房間的操作權限。'],
@@ -92,7 +95,7 @@ export function safeLobby(data: Payload) {
   assertInput(room && viewer && Array.isArray(data.categories) && Array.isArray(data.players))
   const match = data.competition as Payload | undefined
   return {
-    ...(match ? { competition: { matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
+    ...(match ? { competition: { teamNames: match.teamNames, palette: match.palette, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: room.id, code: room.code, status: room.status, currentQuestion: room.currentQuestion, totalQuestions: room.totalQuestions, expiresAt: room.expiresAt },
     categories: (data.categories as Payload[]).map(category => ({ id: category.id, name: category.name, slug: category.slug })),
     players: (data.players as Payload[]).map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })),
@@ -114,7 +117,7 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
     if (request.method !== 'POST') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED', message: '僅支援 POST。' } }), { status: 405, headers })
     try {
       const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? ''
-      assertInput(['host-session', 'create-room', 'join-room', 'get-room-state', 'leave-room', 'close-room', 'get-realtime-ticket', 'get-question-groups'].includes(action))
+      assertInput(['host-session', 'create-room', 'join-room', 'get-room-state', 'leave-room', 'close-room', 'get-realtime-ticket', 'get-question-groups', 'set-team-names', 'competition-capacity'].includes(action))
       let input: Payload = {}
       let bodyError: unknown
       try { input = await readBody(request) } catch (error) { bodyError = error }
@@ -125,7 +128,7 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
       const address = connection?.sourceAddress?.trim()
       const source = address && address.length <= 128 ? address : 'unavailable'
       const sourceHash = await hashToken('rate-source', await deriveToken(config.signingKey, 'rate-source', source))
-      const rateRequest: RateLimitRequest = { action: ['get-realtime-ticket','get-question-groups'].includes(action) ? 'get-room-state' : action, bootstrap, source_bucket: Number.parseInt(sourceHash.slice(0, 2), 16) }
+      const rateRequest: RateLimitRequest = { action: ['get-realtime-ticket','get-question-groups','competition-capacity'].includes(action) ? 'get-room-state' : action === 'set-team-names' ? 'close-room' : action, bootstrap, source_bucket: Number.parseInt(sourceHash.slice(0, 2), 16) }
       if (validToken(host, 'host')) rateRequest.host_hash = await hashToken('host', host)
       else if (validToken(player, 'player')) rateRequest.player_hash = await hashToken('player', player)
       if (typeof input.roomCode === 'string' && /^[a-zA-Z0-9]{6}$/.test(input.roomCode.trim())) rateRequest.room_code = input.roomCode.trim().toUpperCase()
@@ -139,7 +142,12 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
       const credentials: Payload = host ? { host_hash: await hashToken('host', host) } : player ? { player_hash: await hashToken('player', player) } : {}
       if (roomToken) credentials.room_token_hash = await hashToken('room', roomToken)
       let data: Payload
-      if (action === 'get-question-groups') {
+      if (action === 'competition-capacity') {
+        fields(input, ['roomCode'])
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        const inventory = await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode) })
+        data = competitionCapacity(inventory as unknown as Parameters<typeof competitionCapacity>[0])
+      } else if (action === 'get-question-groups') {
         fields(input, [])
         if (!host || player || roomToken) throw new RoomError('UNAUTHORIZED')
         if (!backend.groupAction) throw new RoomError('SERVICE_UNAVAILABLE')
@@ -182,12 +190,21 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
         }
         if (!result) throw new RoomError('INTERNAL_ERROR')
         data = { ...safeLobby(result), hostToken: controlToken }
+      } else if (action === 'set-team-names') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode', 'matchId', 'names'])
+        assertInput(typeof input.matchId === 'string' && Array.isArray(input.names) && input.names.length === 2)
+        const [a, b] = input.names.map(nickname)
+        assertInput(a !== b)
+        data = safeLobby(await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          match_id: input.matchId, team_a: a, team_b: b }))
       } else if (action === 'join-room') {
-        fields(input, ['roomCode', 'nickname', 'joinKey'])
+        const display = input.display === true
+        fields(input, ['roomCode', display ? 'display' : 'nickname', 'joinKey'])
         assertInput(!host && !roomToken && !player && validNonce(input.joinKey))
         const code = roomCode(input.roomCode)
         const session = `gw_player_${await deriveToken(config.signingKey, 'player', `${code}:${input.joinKey}`)}`
-        const result = await backend.action(action, { room_code: code, nickname: nickname(input.nickname), player_hash: await hashToken('player', session) })
+        const result = await backend.action(action, { room_code: code, ...(display ? { display: true, nickname: '公共螢幕' } : { nickname: nickname(input.nickname) }), player_hash: await hashToken('player', session) })
         data = { ...safeLobby(result), playerSession: session }
       } else {
         fields(input, ['roomCode'])

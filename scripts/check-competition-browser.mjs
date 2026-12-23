@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { applyCompetitionMigration } from '../supabase/tests/competition-migration.mjs'
 import { createServer } from 'vite'
 import { startBrowserFixture } from '../supabase/tests/browser-fixture.mjs'
 
@@ -19,12 +19,12 @@ try {
   await server.listen()
   const base = new URL(server.resolvedUrls.local[0])
   fixture = await startBrowserFixture({ port: 0, origin: base.origin })
-  await fixture.database.exec(await readFile(new URL('../supabase/migration-drafts/20261223010000_competition_rooms.sql', import.meta.url), 'utf8'))
+  await applyCompetitionMigration(fixture.database, { afterTracked: true })
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   page.setDefaultTimeout(6000)
   const created = []
-  await page.route('**/*', async route => {
+  const intercept = async route => {
     const req = route.request()
     const url = new URL(req.url())
     if (url.origin === base.origin) return route.continue()
@@ -35,7 +35,8 @@ try {
       if (created.length === 1) return route.abort()
     }
     return route.fulfill({ response })
-  })
+  }
+  await page.route('**/*', intercept)
   await page.goto(base.href + '#/host')
   await page.getByRole('button', { name: '建立雙隊競賽房間' }).click()
   await page.getByRole('button', { name: '確認上次競賽建房結果' }).waitFor()
@@ -50,10 +51,41 @@ try {
   await page.getByLabel('房間代碼 ' + created[0]).waitFor()
   assert.ok(page.url().endsWith('#/room/' + created[0]))
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.getByRole('button', { name: '檢查題庫容量' }).click({ timeout: 2500 })
+  await page.getByText('共 15 位不同人物，可排出三回合。').waitFor()
+  await fixture.database.exec('UPDATE public.celebrities SET is_approved=false WHERE id=(SELECT id FROM public.celebrities LIMIT 1)')
+  await page.getByRole('button', { name: '檢查題庫容量' }).click()
+  await page.getByText('尚有 14 位不同人物，至少需要 15 位。').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const display = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  display.setDefaultTimeout(15000)
+  await display.route('**/*', intercept)
+  await display.goto(base.href + '#/join')
+  await display.getByRole('button', { name: '公共螢幕配對' }).click({ timeout: 3000 })
+  await display.getByLabel('房間代碼').fill(created[0])
+  await display.getByRole('button', { name: '連接螢幕' }).click()
+  await display.getByText('公共螢幕已配對', { exact: true }).waitFor()
+  await page.getByText('公共螢幕已配對', { exact: true }).waitFor({ timeout: 15000 })
+  await page.getByLabel('A 隊名稱').fill('台北')
+  await page.getByLabel('B 隊名稱').fill('新竹')
+  await page.getByRole('button', { name: '儲存隊名' }).click()
+  await display.getByText('台北', { exact: true }).waitFor()
+  await page.reload()
+  await page.getByText('新竹', { exact: true }).waitFor()
+  await display.context().setOffline(true)
+  await page.getByLabel('A 隊名稱').fill('桃園')
+  await page.getByRole('button', { name: '儲存隊名' }).click()
+  await page.getByText('桃園', { exact: true }).waitFor()
+  await display.context().setOffline(false)
+  await display.getByText('桃園', { exact: true }).waitFor()
+  await display.reload()
+  await display.getByText('公共螢幕已配對', { exact: true }).waitFor()
+  assert.equal(await display.getByText('關閉房間', { exact: true }).count(), 0)
   await page.getByRole('button', { name: '關閉房間', exact: true }).click()
   await page.getByRole('button', { name: '確認關閉房間' }).click()
   await page.getByRole('heading', { name: '房間已結束' }).waitFor()
-  console.log('PASS isolated 390px competition creation, lost response, reload and close')
+  await display.getByRole('heading', { name: '房間已結束' }).waitFor()
+  console.log('PASS isolated 390px host and desktop display: retry, capacity, pairing, team names, reconnect, close')
 } finally {
   await browser?.close()
   await fixture?.close()

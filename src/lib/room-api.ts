@@ -9,6 +9,7 @@ export class RoomApiError extends Error {
 }
 
 const messages: Record<string, string> = {
+  DISPLAY_TAKEN: '已有公共螢幕配對，請先在原螢幕離開房間。', NOT_COMPETITION: '此房間請改用暱稱加入。',
   INVALID_GROUPS: '題庫分組尚未開放或不存在，請重新選擇。',
   INVALID_INPUT: '輸入格式不正確。', INVALID_CATEGORIES: '分類已停用或不存在，請重新選擇。', UNAUTHORIZED: '身分憑證已失效，請重新加入或明確撤銷舊主持人身分。',
   FORBIDDEN: '你沒有這個房間的操作權限。', ROOM_NOT_FOUND: '找不到這個房間，請確認代碼。', ROOM_EXPIRED: '房間已過期，請重新建立房間。', ROOM_CLOSED: '房間已關閉，無法加入。',
@@ -50,10 +51,12 @@ export function parseLobby(value: unknown): LobbyState {
   const data = value as LobbyState
   if (!data.room || typeof data.room.id !== 'string' || !/^[A-Z0-9]{6}$/.test(data.room.code) || !['waiting', 'playing', 'finished'].includes(data.room.status) || data.room.totalQuestions !== 15 || !Number.isInteger(data.room.currentQuestion) || data.room.currentQuestion < 0 || data.room.currentQuestion > 15 || !Number.isFinite(Date.parse(data.room.expiresAt)) || !data.viewer || !['host', 'player'].includes(data.viewer.role) || typeof data.viewer.id !== 'string' || !Array.isArray(data.categories) || !Array.isArray(data.players) || !data.categories.every(category => typeof category.id === 'string' && typeof category.name === 'string' && typeof category.slug === 'string') || !data.players.every(player => typeof player.id === 'string' && typeof player.nickname === 'string' && typeof player.joinedAt === 'string')) throw new Error('房間資料格式錯誤，請重新整理。')
   const match = data.competition
-  if (match !== undefined && (!match || typeof match.matchId !== 'string' ||
+  if (match !== undefined && (!match || !Array.isArray(match.teamNames) || match.teamNames.length !== 2 ||
+      !match.teamNames.every(name => typeof name === 'string' && name.trim() && Array.from(name).length <= 20) ||
+      !Number.isInteger(match.palette) || match.palette < 0 || match.palette > 3 || typeof match.paired !== 'boolean' || typeof match.matchId !== 'string' ||
       !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(match.matchId) ||
       !Number.isSafeInteger(match.matchNumber) || match.matchNumber < 1)) throw new Error('競賽場次格式錯誤。')
-  return { ...(match ? { competition: { matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
+  return { ...(match ? { competition: { palette: match.palette, teamNames: match.teamNames, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
 }
 

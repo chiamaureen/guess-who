@@ -11,6 +11,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
     (invitationCode ?? params.get("code") ?? "").toUpperCase().slice(0, 6),
   );
   const [nickname, setNickname] = useState("");
+  const [display, setDisplay] = useState(false);
   const action = useAction();
   return (
     <section className="inner-page join-page">
@@ -28,7 +29,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
           <p className="page-description">
             輸入主持人分享的房間代碼，
             <br />
-            再取個好記的名字，準備一起猜猜看。
+            {display ? "全場共用一台螢幕，不需暱稱。" : "再取個好記的名字，準備一起猜猜看。"}
           </p>
           <div className="join-doodle" aria-hidden="true">
             You<span>＋</span>Us<small>GOOD TIMES TOGETHER.</small>
@@ -39,14 +40,18 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
           onSubmit={(event) => {
             event.preventDefault();
             void action.run(async () => {
-              const state = await roomService.join({ roomCode, nickname });
+              const state = await roomService.join(display ? { roomCode, display: true } : { roomCode, nickname });
               void navigate(`/room/${state.room.code}`, { replace: true });
               return "";
             });
           }}
         >
           <span className="form-kicker">( your seat is waiting )</span>
-          <h2>加入房間</h2>
+          <h2>{display ? "雙隊競賽" : "加入房間"}</h2>
+          {import.meta.env.VITE_ENABLE_COMPETITION === "true" && (
+            <button className="button button-outline button-static" type="button" disabled={action.loading}
+              onClick={() => setDisplay(!display)}>{display ? "改用暱稱加入" : "公共螢幕配對"}</button>
+          )}
           <label htmlFor="room-code">房間代碼</label>
           <input
             id="room-code"
@@ -64,7 +69,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
           <p id="code-help" className="input-help">
             向主持人索取 6 碼英文字母或數字代碼。
           </p>
-          <label htmlFor="nickname">你的暱稱</label>
+          {!display && <><label htmlFor="nickname">你的暱稱</label>
           <input
             id="nickname"
             value={nickname}
@@ -76,13 +81,13 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
           />
           <p id="nickname-help" className="input-help">
             1–20 個字，讓朋友一眼認出你。
-          </p>
+          </p></>}
           <button
             type="submit"
             className="button button-primary button-static"
             disabled={action.loading}
           >
-            {action.loading ? "加入中…" : "加入房間"}
+            {action.loading ? "加入中…" : display ? "連接螢幕" : "加入房間"}
             <span aria-hidden="true">→</span>
           </button>
           <Feedback error={action.error} message={action.message} />

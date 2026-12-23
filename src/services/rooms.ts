@@ -2,7 +2,7 @@ import { invokeRoomApi, parseLobby, RoomApiError } from '../lib/room-api'
 import { browserSessionLock, browserStorage, randomRequestKey, sessionStore } from '../lib/room-storage'
 import type { StoragePort } from '../lib/room-storage'
 import { validateJoinRoom } from '../lib/validation'
-import type { Category, QuestionGroup, JoinRoomInput, LobbyState, RoomSession } from '../types/game'
+import type { CompetitionCapacity, Category, QuestionGroup, JoinRoomInput, LobbyState, RoomSession } from '../types/game'
 import { invokeGameApi, loadGameImage, parseGameState } from '../lib/game-api'
 import type { GameAction } from '../types/game-engine'
 import type { RealtimeTicket, RoomSnapshot } from '../types/realtime'
@@ -69,6 +69,28 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
     savedCodes: () => store.codes(),
     hasSession: (code: string) => !!store.getSession(code),
     getState: loadState,
+    async competitionCapacity(code: string): Promise<CompetitionCapacity> {
+      const result = await api('competition-capacity', { roomCode: code }, gameCredentials(code, true))
+      const { total, canStart, reason, groups } = result
+      if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 ||
+          typeof canStart !== 'boolean' || typeof reason !== 'string' || !Array.isArray(groups) ||
+          groups.length !== 8 || !groups.every(group => group && typeof group.name === 'string' &&
+            Number.isSafeInteger(group.available) && group.available >= 0 && group.available <= total &&
+            ['disabled', 'empty', 'random', 'team'].includes(group.eligibility))) {
+        throw new Error('題庫容量回應不完整，請重新檢查。')
+      }
+      return { total, canStart, reason, groups }
+    },
+    async setTeamNames(code: string, matchId: string, names: string[]): Promise<RoomSnapshot> {
+      if (names.some(name => !name) || names[0] === names[1]) throw new Error('請填寫兩個不同的隊名。')
+      const lobby = parseLobby(await api('set-team-names', { roomCode: code, matchId, names }, gameCredentials(code, true)))
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
+    async competitionSnapshot(code: string): Promise<RoomSnapshot> {
+      const lobby = await loadState(code)
+      if (!lobby.competition) throw new Error('競賽房間資料不完整。')
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
     async getSnapshot(code: string) {
       return snapshot(code, await gameApi('get-game-state', { roomCode: code }, gameCredentials(code)))
     },
@@ -155,24 +177,31 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
       }).finally(() => { creation = undefined })
       return creation
     },
-    join(input: JoinRoomInput) {
+    join(input: JoinRoomInput | { roomCode: string; display: true }) {
       return locked(async () => {
-        const normalized = { roomCode: input.roomCode.trim().toUpperCase(), nickname: input.nickname.trim().normalize('NFC') }
+        const display = 'display' in input
+        const normalized = { roomCode: input.roomCode.trim().toUpperCase(), nickname: display ? '公共螢幕' : input.nickname.trim().normalize('NFC') }
         const error = validateJoinRoom(normalized)
         if (error) throw new Error(error)
-        if (store.getSession(normalized.roomCode)) {
-          try { return await loadState(normalized.roomCode) }
+        const existingSession = store.getSession(normalized.roomCode)
+        if (existingSession) {
+          if (display && existingSession.role === 'host') throw new Error('請改用另一台裝置作為公共螢幕。')
+          try {
+            const state = await loadState(normalized.roomCode)
+            if (display && !state.competition) throw new Error('此房間請改用暱稱加入。')
+            return state
+          }
           catch (cause) { if (cause instanceof RoomApiError && cause.status === 401) store.clearSession(normalized.roomCode); throw cause }
         }
-        const pendingKey = `join:${normalized.roomCode}`
+        const pendingKey = `${display ? 'display' : 'join'}:${normalized.roomCode}`
         const existing = store.read(pendingKey) as { joinKey: string; nickname: string } | undefined
         const pending = existing ?? { joinKey: randomRequestKey(), nickname: normalized.nickname }
         if (!pending || !/^[A-Za-z0-9_-]{43}$/.test(pending.joinKey) || typeof pending.nickname !== 'string') throw new Error('加入房間的重試資料已損壞。')
         store.write(pendingKey, pending)
         try {
-          const result = await api('join-room', { roomCode: normalized.roomCode, nickname: pending.nickname, joinKey: pending.joinKey })
+          const result = await api('join-room', { roomCode: normalized.roomCode, ...(display ? { display: true } : { nickname: pending.nickname }), joinKey: pending.joinKey })
           const state = parseLobby(result)
-          if (state.viewer.role !== 'player' || typeof result.playerSession !== 'string' || !/^gw_player_[A-Za-z0-9_-]{43}$/.test(result.playerSession)) throw new Error('玩家 Session 回應不正確。')
+          if ((display && !state.competition) || state.viewer.role !== 'player' || typeof result.playerSession !== 'string' || !/^gw_player_[A-Za-z0-9_-]{43}$/.test(result.playerSession)) throw new Error('玩家 Session 回應不正確。')
           store.saveSession(state.room.code, { role: 'player', token: result.playerSession })
           store.remove(pendingKey)
           return state

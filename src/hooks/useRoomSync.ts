@@ -5,7 +5,7 @@ import { realtimeEnabled } from '../lib/features'
 import { roomService } from '../services/rooms'
 import type { RoomSnapshot, SyncStatus } from '../types/realtime'
 
-export function useRoomSync(code: string, enabled: boolean, onSnapshot: (value: RoomSnapshot) => void) {
+export function useRoomSync(code: string, enabled: boolean, onSnapshot: (value: RoomSnapshot) => void, competition = false) {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null)
   const [status, setStatus] = useState<SyncStatus>('connecting')
   const [message, setMessage] = useState('正在取得最新遊戲狀態…')
@@ -16,7 +16,7 @@ export function useRoomSync(code: string, enabled: boolean, onSnapshot: (value: 
     setSnapshot(null)
     if (!enabled) return
     const callbacks = { snapshot: (value: RoomSnapshot) => { setSnapshot(value); callback.current(value) }, status: (value: SyncStatus, text: string) => { setStatus(value); setMessage(text) } }
-    const polling = realtimeEnabled() ? null : createRoomPolling({ ...callbacks, read: previous => roomService.getPollingSnapshot(code, previous), paused: document.visibilityState !== 'visible' || !navigator.onLine })
+    const polling = !competition && realtimeEnabled() ? null : createRoomPolling({ ...callbacks, read: previous => competition ? roomService.competitionSnapshot(code) : roomService.getPollingSnapshot(code, previous), paused: document.visibilityState !== 'visible' || !navigator.onLine })
     const sync = polling ?? createRoomSync({ ...callbacks, read: () => roomService.getSnapshot(code), ticket: () => roomService.getRealtimeTicket(code),
       connect: async (...args) => (await import('../lib/realtime-transport')).connectRoomRealtime(...args) })
     current.current = sync
@@ -27,7 +27,7 @@ export function useRoomSync(code: string, enabled: boolean, onSnapshot: (value: 
     document.addEventListener('visibilitychange', visible)
     sync.start()
     return () => { current.current = null; sync.close(); window.removeEventListener('online', online); window.removeEventListener('offline', visible); document.removeEventListener('visibilitychange', visible) }
-  }, [code, enabled])
+  }, [code, enabled, competition])
   return { snapshot, status, message,
     refresh: () => current.current?.invalidate(),
     mutate: async (operation: () => Promise<RoomSnapshot>) => { if (!current.current) throw new Error('房間尚未就緒。'); await current.current.mutate(operation) },

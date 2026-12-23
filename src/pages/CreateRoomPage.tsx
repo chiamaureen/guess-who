@@ -44,7 +44,7 @@ export function CreateRoomPage() {
       </p>
       {/* <p className="mock-label">分類來自 Supabase · 遊戲需要後端引擎與足夠的已審核題庫</p> */}
       {savedCodes.length > 0 && <div className="saved-rooms"><p>繼續已保存的房間：</p>{savedCodes.map(code => <Link key={code} to={`/room/${code}`}>{code} <ArrowUpRight /></Link>)}</div>}
-      {((import.meta.env.DEV && import.meta.env.VITE_ENABLE_COMPETITION === "true") || retryCompetition) && (
+      {((import.meta.env.VITE_ENABLE_COMPETITION === "true") || retryCompetition) && (
         <button type="button" className="button button-outline button-static"
           disabled={action.loading || !!storageError || (pending && !retryCompetition)}
           onClick={() => void action.run(async () => {
