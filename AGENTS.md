@@ -112,3 +112,20 @@
 - 相容已部署 Phase 6 DTO：初次最多兩次 API；waiting 通常一次 room-state，playing 通常一次 game-state，開場轉換額外讀 game。遊戲中的玩家名單保留開場快照，避免每輪再加一次 roster API；沒有答案或授權判斷搬到前端。
 - 準備階段原本不允許 Commit／Push／Pages。2026-10-24 使用者另批准已審核 MVP 的 Git 與 Pages 發布；偵測程式碼已由使用者 Commit／Push 為 20987cb，沿用而不重複提交。Actions run 40056684258 的 build／deploy 成功，正式網址 https://chiamaureen.github.io/guess-who/，十二項唯讀 Smoke PASS；本次僅補發布文件 Commit／Push，不修改 Supabase Database／RPC／RLS／GRANT／Secrets／Functions，不部署 Phase 7。
 - 此次公開 Smoke 僅真實 GET categories／OPTIONS 與靜態網站，不攔截改用 fixtures，也不建立 QA Host／Player／Room。真實公開網址 15 題與實體手機測試 NOT TESTED；雲端業務寫入需另明確授權，不因前次驗收或本次 Pages 發布而自動重跑。首頁／加入頁仍有過時未開放／手動刷新文案，記為非阻斷待辦，不偷偷更動本次已審核程式碼。詳見 docs/phase9-mvp-release-report.md。
+
+## Agent skills
+
+### Issue tracker
+
+使用 GitHub Issues 管理需求與開發任務。
+詳見 docs/agents/issue-tracker.md。
+
+### Triage labels
+
+使用 Matt Pocock 預設的五個分類標籤。
+詳見 docs/agents/triage-labels.md。
+
+### Domain docs
+
+採用單一領域架構（single-context）。
+詳見 docs/agents/domain.md。
