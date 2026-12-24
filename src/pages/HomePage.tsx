@@ -1,3 +1,4 @@
+import { competitionEnabled } from "../lib/features";
 import { Link } from "react-router-dom";
 import { Portraits } from "../components/Portraits";
 import { DirectionalMarquee } from "../components/DirectionalMarquee";
@@ -22,17 +23,15 @@ export function HomePage() {
             </span>
           </h1>
           <p className="hero-description">
-            不用註冊
-            <br />
-            馬上就能玩
+            {competitionEnabled ? <>一支手機，一台公共螢幕。<br />兩隊搶答，三回合決勝！</> : <>不用註冊<br />馬上就能玩</>}
           </p>
           <div className="hero-actions">
             <Link to="/host" className="button button-primary button-static">
-              <span className="button-label">建立房間</span>
+              <span className="button-label">{competitionEnabled ? "主持雙隊競賽" : "建立房間"}</span>
               <span aria-hidden="true"><ArrowUpRight /></span>
             </Link>
             <Link to="/join" className="button button-outline button-static">
-              <span className="button-label">加入房間</span>
+              <span className="button-label">{competitionEnabled ? "配對公共螢幕" : "加入房間"}</span>
               <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -60,7 +59,11 @@ export function HomePage() {
           </p>
         </div>
         <div className="steps">
-          {[
+          {(competitionEnabled ? [
+            ["01", "分兩隊，連上螢幕", "一人用手機主持，公共螢幕輸入房號。其他人現場分隊，不用登入。", "⌂"],
+            ["02", "兩隊選題，全場搶答", "每回合各隊選一個主題，系統再抽一個。照片出現後，雙方有 10 秒喊出答案。", "☺"],
+            ["03", "答對得分，平手加賽", "主持人判定答對的一隊得 1 分。三回合共 15 題，平手就派王牌挑戰驟死賽。", "✷"],
+          ] : [
             [
               "01",
               "開一間房，揪一群人",
@@ -79,7 +82,7 @@ export function HomePage() {
               "主持人揭曉正解，再前往下一題。不比積分，只比誰笑得開心。",
               "✷",
             ],
-          ].map(([number, title, text, icon]) => (
+          ]).map(([number, title, text, icon]) => (
             <article className="step" key={number}>
               <div className="step-top">
                 <span>STEP {number}</span>
@@ -97,9 +100,9 @@ export function HomePage() {
         <span>✳</span>
         <p>
           <strong>先集合，派對即將開始。</strong>
-          建立房間並選擇已開放的題庫分組，和朋友一起挑戰 15 題。
+          {competitionEnabled ? "主持人用手機開房，其他人一起看公共螢幕。" : "建立房間並選擇已開放的題庫分組，和朋友一起挑戰 15 題。"}
         </p>
-        <Link to="/host">探索分類 →</Link>
+        <Link to="/host">{competitionEnabled ? "開始競賽 →" : "探索分類 →"}</Link>
       </div>
     </>
   );

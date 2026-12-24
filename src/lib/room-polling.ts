@@ -4,6 +4,8 @@ import type { RoomSnapshot, SyncStatus } from '../types/realtime'
 export const POLLING_INTERVAL_MS = 10000
 
 export function pollingInterval(snapshot: RoomSnapshot | null) {
+  // One paired display (12/min) and one host (6/min) share the existing budget.
+  if (snapshot?.lobby.competition?.paired && snapshot.lobby.viewer.role === 'player') return 5000
   return Math.max(POLLING_INTERVAL_MS, Math.ceil(((snapshot?.lobby.players.length ?? 0) + 1) * 60000 / 18))
 }
 
@@ -21,6 +23,7 @@ export function createRoomPolling(options: {
   let reading = false
   let mutations = 0
   let epoch = 0
+  let connection = 0
   let attempts = 0
   let blockedUntil = 0
   let lastRead = -Infinity
@@ -55,20 +58,23 @@ export function createRoomPolling(options: {
     reading = true
     lastRead = Date.now()
     const current = epoch
+    const startedOn = connection
     try {
       const value = await options.read(previous)
       if (disposed) return
-      if (current === epoch) { publish(value); attempts = 0 }
-    } catch (error) { if (!disposed && current === epoch) failure(error) }
-    finally {
+      if (current === epoch && startedOn === connection) { publish(value); attempts = 0 }
+    } catch (error) {
+      const limited = error instanceof RoomApiError && error.status === 429
+      if (!disposed && !stopped && (limited || (current === epoch && startedOn === connection))) failure(error)
+    } finally {
       reading = false
-      due = Date.now() + pollingInterval(previous)
+      due = (startedOn === connection ? Date.now() : lastRead) + pollingInterval(previous)
       schedule()
     }
   }
   const invalidate = () => {
     if (disposed || stopped || unauthorized) return
-    due = Math.min(due, Math.max(Date.now(), lastRead + POLLING_INTERVAL_MS))
+    due = Math.min(due, Math.max(Date.now(), lastRead + pollingInterval(previous)))
     cancel()
     schedule()
   }
@@ -76,7 +82,12 @@ export function createRoomPolling(options: {
     start() { if (started || disposed) return; started = true; options.status('connecting', '正在取得最新房間狀態…'); schedule() },
     invalidate,
     reconnect: invalidate,
-    setPaused(value: boolean) { paused = value; cancel(); if (!paused) invalidate() },
+    setPaused(value: boolean) {
+      if (paused === value) return
+      paused = value
+      if (paused) { connection++; cancel() }
+      else invalidate()
+    },
     async mutate(operation: () => Promise<RoomSnapshot>) {
       if (disposed || unauthorized) throw new RoomApiError('UNAUTHORIZED', 401, '房間授權已失效。')
       const current = ++epoch

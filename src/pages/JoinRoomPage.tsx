@@ -1,3 +1,4 @@
+import { competitionEnabled } from "../lib/features";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Feedback } from "../components/Feedback";
@@ -11,7 +12,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
     (invitationCode ?? params.get("code") ?? "").toUpperCase().slice(0, 6),
   );
   const [nickname, setNickname] = useState("");
-  const [display, setDisplay] = useState(false);
+  const [display, setDisplay] = useState(competitionEnabled && !invitationCode && !params.has("code"));
   const action = useAction();
   return (
     <section className="inner-page join-page">
@@ -48,7 +49,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
         >
           <span className="form-kicker">( your seat is waiting )</span>
           <h2>{display ? "雙隊競賽" : "加入房間"}</h2>
-          {import.meta.env.VITE_ENABLE_COMPETITION === "true" && (
+          {competitionEnabled && (
             <button className="button button-outline button-static" type="button" disabled={action.loading}
               onClick={() => setDisplay(!display)}>{display ? "改用暱稱加入" : "公共螢幕配對"}</button>
           )}

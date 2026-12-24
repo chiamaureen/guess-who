@@ -1,4 +1,5 @@
-import { competitionCapacity } from './capacity.ts'
+import { privateImageMime } from '../game-engine/images.ts'
+import { competitionCapacity, prepareRound, selectionBoard, type SelectionInput } from './capacity.ts'
 import { deriveToken, hashToken, nonce, validNonce, validToken } from './crypto.ts'
 import { signRealtimeTicket } from './realtime.ts'
 
@@ -26,6 +27,7 @@ export interface HandlerConfig {
 }
 
 const errors: Record<string, [number, string]> = {
+  NOT_READY: [409, '請等待公共螢幕顯示照片。'],
   STALE_STATE: [409, '場次已變更，請重新整理。'],
   DISPLAY_TAKEN: [409, '已有公共螢幕配對。'], NOT_COMPETITION: [409, '這不是競賽房間。'],
   INVALID_INPUT: [400, '輸入格式不正確。'], INVALID_CATEGORIES: [400, '請選擇有效且啟用的分類。'],
@@ -93,9 +95,18 @@ export function safeLobby(data: Payload) {
   const room = data.room as Payload
   const viewer = data.viewer as Payload
   assertInput(room && viewer && Array.isArray(data.categories) && Array.isArray(data.players))
+  const selection = data.selection_input ? selectionBoard(data.selection_input as SelectionInput) : undefined
   const match = data.competition as Payload | undefined
+  const report = match?.summary as Payload | undefined
+  const summary = report ? { winner: report.winner, totals: report.totals, rounds: report.rounds, extra: report.extra } : undefined
+  const q = match?.question as Payload | undefined
+  const question = q ? { id: q.id, round: q.round, number: q.number, scores: q.scores,
+    ...(q.deadline != null ? { deadline: q.deadline, serverNow: q.serverNow } : {}),
+    ...(q.verdict === 'A' || q.verdict === 'B' || q.verdict === 'none'
+      ? { verdict: q.verdict, revision: q.revision, locked: q.locked, answer: q.answer }
+      : viewer.role === 'host' ? { answer: q.answer } : {}) } : undefined
   return {
-    ...(match ? { competition: { teamNames: match.teamNames, palette: match.palette, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
+    ...(match ? { competition: { summary, suddenState: match.suddenState ?? undefined, question, selection, teamNames: match.teamNames, palette: match.palette, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: room.id, code: room.code, status: room.status, currentQuestion: room.currentQuestion, totalQuestions: room.totalQuestions, expiresAt: room.expiresAt },
     categories: (data.categories as Payload[]).map(category => ({ id: category.id, name: category.name, slug: category.slug })),
     players: (data.players as Payload[]).map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })),
@@ -117,7 +128,7 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
     if (request.method !== 'POST') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED', message: '僅支援 POST。' } }), { status: 405, headers })
     try {
       const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? ''
-      assertInput(['host-session', 'create-room', 'join-room', 'get-room-state', 'leave-room', 'close-room', 'get-realtime-ticket', 'get-question-groups', 'set-team-names', 'competition-capacity'].includes(action))
+      assertInput(['host-session', 'create-room', 'join-room', 'get-room-state', 'leave-room', 'close-room', 'get-realtime-ticket', 'get-question-groups', 'set-team-names', 'competition-capacity', 'pick-topic', 'present-question', 'competition-image', 'display-ready', 'judge-question', 'correct-verdict', 'advance-question', 'rematch'].includes(action))
       let input: Payload = {}
       let bodyError: unknown
       try { input = await readBody(request) } catch (error) { bodyError = error }
@@ -128,7 +139,7 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
       const address = connection?.sourceAddress?.trim()
       const source = address && address.length <= 128 ? address : 'unavailable'
       const sourceHash = await hashToken('rate-source', await deriveToken(config.signingKey, 'rate-source', source))
-      const rateRequest: RateLimitRequest = { action: ['get-realtime-ticket','get-question-groups','competition-capacity'].includes(action) ? 'get-room-state' : action === 'set-team-names' ? 'close-room' : action, bootstrap, source_bucket: Number.parseInt(sourceHash.slice(0, 2), 16) }
+      const rateRequest: RateLimitRequest = { action: ['get-realtime-ticket','get-question-groups','competition-capacity','competition-image'].includes(action) ? 'get-room-state' : ['set-team-names', 'pick-topic', 'present-question', 'display-ready', 'judge-question', 'correct-verdict', 'advance-question', 'rematch'].includes(action) ? 'close-room' : action, bootstrap, source_bucket: Number.parseInt(sourceHash.slice(0, 2), 16) }
       if (validToken(host, 'host')) rateRequest.host_hash = await hashToken('host', host)
       else if (validToken(player, 'player')) rateRequest.player_hash = await hashToken('player', player)
       if (typeof input.roomCode === 'string' && /^[a-zA-Z0-9]{6}$/.test(input.roomCode.trim())) rateRequest.room_code = input.roomCode.trim().toUpperCase()
@@ -142,7 +153,19 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
       const credentials: Payload = host ? { host_hash: await hashToken('host', host) } : player ? { player_hash: await hashToken('player', player) } : {}
       if (roomToken) credentials.room_token_hash = await hashToken('room', roomToken)
       let data: Payload
-      if (action === 'competition-capacity') {
+      if (action === 'rematch') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode','matchId'])
+        assertInput(typeof input.matchId === 'string')
+        const auth = { ...credentials, room_code: roomCode(input.roomCode), match_id: input.matchId }
+        const check = await backend.action(action, auth)
+        if (check.inventory) {
+          const capacity = competitionCapacity(check.inventory as Parameters<typeof competitionCapacity>[0])
+          data = capacity.canStart
+            ? safeLobby(await backend.action(action, { ...auth, inventory: check.inventory }))
+            : { rematchReason: capacity.reason }
+        } else data = safeLobby(check)
+      } else if (action === 'competition-capacity') {
         fields(input, ['roomCode'])
         if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
         const inventory = await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode) })
@@ -190,6 +213,68 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
         }
         if (!result) throw new RoomError('INTERNAL_ERROR')
         data = { ...safeLobby(result), hostToken: controlToken }
+      } else if (action === 'present-question') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode','matchId','round'])
+        assertInput(typeof input.matchId === 'string' && Number.isInteger(input.round))
+        data = safeLobby(await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          match_id: input.matchId, round: input.round }))
+      } else if (action === 'advance-question') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode','matchId','questionId','revision'])
+        assertInput(typeof input.matchId === 'string' && typeof input.questionId === 'string' &&
+          typeof input.revision === 'number' && Number.isSafeInteger(input.revision) && input.revision > 0)
+        data = safeLobby(await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          match_id: input.matchId, question_id: input.questionId, revision: input.revision }))
+      } else if (action === 'judge-question' || action === 'correct-verdict') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        const correcting = action === 'correct-verdict'
+        fields(input, ['roomCode','matchId','questionId','verdict', ...(correcting ? ['revision'] : [])])
+        if (correcting) assertInput(typeof input.revision === 'number' && Number.isSafeInteger(input.revision) &&
+          input.revision > 0 && input.revision <= 2147483647)
+        assertInput(typeof input.matchId === 'string' && typeof input.questionId === 'string' &&
+          (input.verdict === 'A' || input.verdict === 'B' || input.verdict === 'none'))
+        data = safeLobby(await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          match_id: input.matchId, question_id: input.questionId, verdict: input.verdict, ...(correcting ? { revision: input.revision } : {}) }))
+      } else if (action === 'display-ready') {
+        if (!player || host || roomToken) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode','matchId','questionId','receipt','elapsedMs'])
+        assertInput(typeof input.matchId === 'string' && typeof input.questionId === 'string' &&
+          typeof input.elapsedMs === 'number' && Number.isInteger(input.elapsedMs) && input.elapsedMs >= 0 && input.elapsedMs <= 10000)
+        const receipt = await deriveToken(config.signingKey, 'display-ready', player + ':' + input.questionId)
+        if (receipt !== input.receipt) throw new RoomError('UNAUTHORIZED')
+        data = safeLobby(await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          match_id: input.matchId, question_id: input.questionId, elapsed_ms: input.elapsedMs }))
+      } else if (action === 'competition-image') {
+        if (!(host && roomToken || player)) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode','questionId'])
+        assertInput(typeof input.questionId === 'string')
+        const result = await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode), question_id: input.questionId })
+        assertInput(typeof result.png === 'string' && result.png.length <= 710000 && typeof result.topic === 'string')
+        const bytes = Uint8Array.from(atob(result.png), c => c.charCodeAt(0))
+        const mime = privateImageMime(bytes)
+        assertInput(mime)
+        headers.set('Content-Type', mime)
+        headers.set('Content-Disposition', 'inline; filename="photo.' + (mime === 'image/jpeg' ? 'jpg' : mime.slice(6)) + '"')
+        headers.set('Access-Control-Expose-Headers', 'Retry-After, X-Topic, X-Display-Receipt')
+        if (player) headers.set('X-Display-Receipt', await deriveToken(config.signingKey, 'display-ready', player + ':' + input.questionId))
+        headers.set('X-Topic', encodeURIComponent(result.topic))
+        return new Response(bytes, { headers })
+      } else if (action === 'pick-topic') {
+        if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
+        fields(input, ['roomCode', 'matchId', 'round', 'turn', 'topicId'])
+        assertInput(typeof input.matchId === 'string' && typeof input.topicId === 'string' &&
+          Number.isInteger(input.round) && (input.turn === 'A' || input.turn === 'B'))
+        const auth = { ...credentials, room_code: roomCode(input.roomCode) }
+        const current = await backend.action('get-room-state', auth)
+        const selection = current.selection_input as SelectionInput | undefined
+        if (!selection || (current.competition as Payload)?.matchId !== input.matchId ||
+            input.round !== selection.round || input.turn !== selection.turn) throw new RoomError('STALE_STATE')
+        const choice = selectionBoard(selection).options.find(topic => topic.id === input.topicId)
+        if (!choice || choice.reason) throw new RoomError('INVALID_GROUPS')
+        data = safeLobby(await backend.action(action, { ...auth, match_id: input.matchId, round: input.round,
+          ...(Object.keys(selection.picks).length ? prepareRound(selection, input.topicId) : {}),
+          turn: input.turn, topic_id: input.topicId, picks: selection.picks, inventory: selection.inventory }))
       } else if (action === 'set-team-names') {
         if (!host || !roomToken || player) throw new RoomError('UNAUTHORIZED')
         fields(input, ['roomCode', 'matchId', 'names'])
@@ -207,9 +292,10 @@ export function createRoomHandler(config: HandlerConfig, backend: Backend) {
         const result = await backend.action(action, { room_code: code, ...(display ? { display: true, nickname: '公共螢幕' } : { nickname: nickname(input.nickname) }), player_hash: await hashToken('player', session) })
         data = { ...safeLobby(result), playerSession: session }
       } else {
-        fields(input, ['roomCode'])
+        fields(input, action === 'close-room' ? ['roomCode','matchId'] : ['roomCode'])
         if (action === 'close-room' && (!host || !roomToken) || action === 'leave-room' && !player || action === 'get-room-state' && !(host && roomToken || player)) throw new RoomError('UNAUTHORIZED')
-        const result = await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode) })
+        const result = await backend.action(action, { ...credentials, room_code: roomCode(input.roomCode),
+          ...(action === 'close-room' && input.matchId !== undefined ? { match_id: input.matchId } : {}) })
         data = action === 'leave-room' ? { left: result.left } : safeLobby(result)
       }
       return new Response(JSON.stringify({ data }), { status: 200, headers })

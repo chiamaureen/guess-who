@@ -1,8 +1,8 @@
-import { invokeRoomApi, parseLobby, RoomApiError } from '../lib/room-api'
+import { requestRoomApi, readApiResponse, invokeRoomApi, parseLobby, RoomApiError } from '../lib/room-api'
 import { browserSessionLock, browserStorage, randomRequestKey, sessionStore } from '../lib/room-storage'
 import type { StoragePort } from '../lib/room-storage'
 import { validateJoinRoom } from '../lib/validation'
-import type { CompetitionCapacity, Category, QuestionGroup, JoinRoomInput, LobbyState, RoomSession } from '../types/game'
+import type { Verdict, CompetitionCapacity, Category, QuestionGroup, JoinRoomInput, LobbyState, RoomSession } from '../types/game'
 import { invokeGameApi, loadGameImage, parseGameState } from '../lib/game-api'
 import type { GameAction } from '../types/game-engine'
 import type { RealtimeTicket, RoomSnapshot } from '../types/realtime'
@@ -80,6 +80,50 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
         throw new Error('題庫容量回應不完整，請重新檢查。')
       }
       return { total, canStart, reason, groups }
+    },
+    async rematch(code: string, matchId: string): Promise<RoomSnapshot> {
+      const result = await api('rematch', { roomCode: code, matchId }, gameCredentials(code, true))
+      if (typeof result.rematchReason === 'string') throw new Error(result.rematchReason)
+      const lobby = parseLobby(result)
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
+    async advanceQuestion(code: string, matchId: string, questionId: string, revision: number): Promise<RoomSnapshot> {
+      const lobby = parseLobby(await api('advance-question', { roomCode: code, matchId, questionId, revision }, gameCredentials(code, true)))
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
+    async judgeQuestion(code: string, matchId: string, questionId: string, verdict: Verdict, revision?: number): Promise<RoomSnapshot> {
+      const action = revision === undefined ? 'judge-question' : 'correct-verdict'
+      const lobby = parseLobby(await api(action, { roomCode: code, matchId, questionId, verdict, revision }, gameCredentials(code, true)))
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
+    async presentQuestion(code: string, matchId: string, round: number): Promise<RoomSnapshot> {
+      const lobby = parseLobby(await api('present-question', { roomCode: code, matchId, round }, gameCredentials(code, true)))
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
+    },
+    async competitionPhoto(code: string, questionId: string) {
+      const response = await requestRoomApi('competition-image', { roomCode: code, questionId }, gameCredentials(code))
+      if (!response.ok) await readApiResponse(response)
+      const topic = decodeURIComponent(response.headers.get('X-Topic') ?? '')
+      const image = await response.blob()
+      if (!topic || !['image/png','image/webp','image/jpeg'].includes(image.type) || !image.size ||
+          image.size > (image.type === 'image/webp' ? 307200 : 524288)) throw new Error('圖片格式錯誤。')
+      const receipt = response.headers.get('X-Display-Receipt')
+      if (!receipt) throw new Error('缺少公共螢幕圖片確認資料。')
+      return { topic, image, receipt }
+    },
+    async displayReady(code: string, matchId: string, questionId: string, receipt: string, elapsedMs: number) {
+      const lobby = parseLobby(await api('display-ready', { roomCode: code, matchId, questionId, receipt, elapsedMs }, gameCredentials(code)))
+      const question = lobby.competition?.question
+      if (question?.id !== questionId || question.deadline === undefined) throw new Error('無法確認出題時間。')
+      return question
+    },
+    async pickTopic(code: string, match: NonNullable<LobbyState['competition']>, topicId: string): Promise<RoomSnapshot> {
+      const selection = match.selection
+      if (!selection?.turn) throw new Error('目前不能選擇主題。')
+      const lobby = parseLobby(await api('pick-topic', {
+        roomCode: code, matchId: match.matchId, round: selection.round, turn: selection.turn, topicId,
+      }, gameCredentials(code, true)))
+      return { lobby, game: { room: lobby.room, viewer: lobby.viewer, question: null } }
     },
     async setTeamNames(code: string, matchId: string, names: string[]): Promise<RoomSnapshot> {
       if (names.some(name => !name) || names[0] === names[1]) throw new Error('請填寫兩個不同的隊名。')
@@ -211,11 +255,11 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
         }
       })
     },
-    close(code: string) {
+    close(code: string, matchId?: string) {
       return locked(async () => {
         const session = store.getSession(code)
         if (!session || session.role !== 'host') throw new RoomApiError('FORBIDDEN', 403, '只有主持人可以關閉房間。')
-        return parseLobby(await api('close-room', { roomCode: code }, credentials(session)))
+        return parseLobby(await api('close-room', { roomCode: code, ...(matchId ? { matchId } : {}) }, credentials(session)))
       })
     },
     leave(code: string) {

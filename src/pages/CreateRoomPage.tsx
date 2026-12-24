@@ -1,3 +1,4 @@
+import { competitionEnabled } from "../lib/features";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuestionGroups } from "../hooks/useQuestionGroups";
@@ -15,7 +16,8 @@ export function CreateRoomPage() {
   const [savedCodes, setSavedCodes] = useState<string[]>([]);
   const [storageError, setStorageError] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState(false);
-  const { groups, loading, error, retry } = useQuestionGroups();
+  const legacy = !competitionEnabled || (pending && !retryCompetition);
+  const { groups, loading, error, retry } = useQuestionGroups(legacy);
   const navigate = useNavigate();
   const action = useAction();
   useEffect(() => {
@@ -38,14 +40,14 @@ export function CreateRoomPage() {
         ← 回到首頁
       </Link>
       <p className="eyebrow">( be the host )</p>
-      <h1>今天，想猜哪一種？</h1>
+      <h1>{legacy ? "今天，想猜哪一種？" : "主持雙隊競賽"}</h1>
       <p className="page-description">
-        選擇已開放的題庫分組。人數已排除這位主持人跨場使用過的人物。
+        {legacy ? "選擇已開放的題庫分組。人數已排除這位主持人跨場使用過的人物。" : "用這支手機出題和判定。開房後，在公共螢幕輸入房號即可配對。"}
       </p>
       {/* <p className="mock-label">分類來自 Supabase · 遊戲需要後端引擎與足夠的已審核題庫</p> */}
       {savedCodes.length > 0 && <div className="saved-rooms"><p>繼續已保存的房間：</p>{savedCodes.map(code => <Link key={code} to={`/room/${code}`}>{code} <ArrowUpRight /></Link>)}</div>}
-      {((import.meta.env.VITE_ENABLE_COMPETITION === "true") || retryCompetition) && (
-        <button type="button" className="button button-outline button-static"
+      {((competitionEnabled && !legacy) || retryCompetition) && (
+        <button type="button" className="button button-primary button-static"
           disabled={action.loading || !!storageError || (pending && !retryCompetition)}
           onClick={() => void action.run(async () => {
             try {
@@ -61,6 +63,7 @@ export function CreateRoomPage() {
           {retryCompetition ? "確認上次競賽建房結果" : "建立雙隊競賽房間"}
         </button>
       )}
+      {legacy ? <>
       {pending && !retryCompetition && <p className="feedback" role="status">上次建立結果尚待確認，重試會沿用原模式與請求，不會另開房間。</p>}
       {loading && <p className="feedback" role="status">正在讀取分類…</p>}
       <Feedback error={error || storageError} message="" />
@@ -125,6 +128,7 @@ export function CreateRoomPage() {
         </div>
         <Feedback error={action.error} message={action.message} />
       </form>
+      </> : <Feedback error={action.error || storageError} message={action.message} />}
       <p className="form-note">身分只保存在此瀏覽器，請勿清除網站資料或在共用裝置操作。房間 24 小時後過期。</p>
       <details className="identity-settings"><summary>主持人身分與安全</summary><p>清除此身分後無法恢復舊房間控制權，舊歷史不會刪除。請先關閉所有房間；這不是重置題目歷史。</p>{!confirmRevoke ? <button type="button" className="text-button" onClick={() => setConfirmRevoke(true)}>撤銷此裝置主持人身分</button> : <div className="lobby-actions"><button type="button" className="button button-outline button-static" disabled={action.loading} onClick={() => { void action.run(async () => { await roomService.revokeHost(); setSavedCodes(roomService.savedCodes()); setPending(false); setConfirmRevoke(false); return "舊主持人憑證已撤銷，下次建立房間會建立新身分。"; }); }}>確認撤銷身分</button><button type="button" className="text-button" onClick={() => setConfirmRevoke(false)}>取消</button></div>}</details>
     </section>

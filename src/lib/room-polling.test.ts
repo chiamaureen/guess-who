@@ -177,3 +177,51 @@ describe('MVP polling lifecycle', () => {
     context.sync.close()
   })
 })
+
+describe('competition polling', () => {
+  const display = () => {
+    const value = snapshot()
+    value.lobby.competition = { teamNames: ['A', 'B'], palette: 0, paired: true, matchId: 'match', matchNumber: 1 }
+    return value
+  }
+  it('shares 18 scheduled reads per minute between the display and host', () => {
+    const value = display()
+    expect(pollingInterval(value)).toBe(5000)
+    value.lobby.viewer.role = 'host'
+    expect(pollingInterval(value)).toBe(10000)
+  })
+  it.each(['host', 'player'] as const)('discards pre-disconnect reads on %s and refreshes once', async role => {
+    const { sync, read, publish } = fixture()
+    const latest = display()
+    latest.lobby.viewer.role = role
+    let finish!: (value: RoomSnapshot) => void
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue(latest)
+    sync.start()
+    await vi.advanceTimersByTimeAsync(0)
+    sync.setPaused(true)
+    await vi.advanceTimersByTimeAsync(15000)
+    sync.setPaused(false)
+    sync.reconnect()
+    finish(snapshot())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(publish.mock.calls).toEqual([[latest]])
+    expect(read).toHaveBeenCalledTimes(2)
+    sync.close()
+  })
+  it('honors a late 429 even after a host mutation supersedes the read', async () => {
+    const { sync, read } = fixture()
+    let fail!: (error: Error) => void
+    read.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    sync.start()
+    await vi.advanceTimersByTimeAsync(0)
+    const host = display()
+    host.lobby.viewer.role = 'host'
+    await sync.mutate(async () => host)
+    fail(new RoomApiError('RATE_LIMITED', 429, 'Wait', 31))
+    await vi.advanceTimersByTimeAsync(31000)
+    expect(read).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(read).toHaveBeenCalledTimes(2)
+    sync.close()
+  })
+})

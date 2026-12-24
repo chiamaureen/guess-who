@@ -1,12 +1,21 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as features from '../lib/features'
 import { HomePage } from './HomePage'
 import { CreateRoomPage } from './CreateRoomPage'
 import { JoinRoomPage } from './JoinRoomPage'
 import { ArrowUpRight } from '../components/ArrowUpRight'
 
 describe('page entry points', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+  it('offers competition creation without the legacy category form when enabled', () => {
+    vi.spyOn(features, 'competitionEnabled', 'get').mockReturnValue(true)
+    const html = renderToStaticMarkup(<MemoryRouter><CreateRoomPage /></MemoryRouter>)
+    expect(html).toContain('建立雙隊競賽房間')
+    expect(html).not.toContain('正在讀取分類')
+    expect(html).not.toContain('<form')
+  })
   it('links the homepage to both room flows', () => {
     const html = renderToStaticMarkup(<MemoryRouter><HomePage /></MemoryRouter>)
     expect(html).toContain('href="/host"')
@@ -25,6 +34,7 @@ describe('page entry points', () => {
     expect(actions).not.toContain('magnetic')
   })
   it('loads genuine categories asynchronously without hardcoded or mock fallback categories', () => {
+    vi.spyOn(features, 'competitionEnabled', 'get').mockReturnValue(false)
     const html = renderToStaticMarkup(<MemoryRouter><CreateRoomPage /></MemoryRouter>)
     expect(html).toContain('正在讀取分類')
     expect(html).not.toContain('type="checkbox"')

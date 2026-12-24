@@ -9,6 +9,7 @@ export class RoomApiError extends Error {
 }
 
 const messages: Record<string, string> = {
+  NOT_READY: '請等公共螢幕顯示照片後再判定。',
   DISPLAY_TAKEN: '已有公共螢幕配對，請先在原螢幕離開房間。', NOT_COMPETITION: '此房間請改用暱稱加入。',
   INVALID_GROUPS: '題庫分組尚未開放或不存在，請重新選擇。',
   INVALID_INPUT: '輸入格式不正確。', INVALID_CATEGORIES: '分類已停用或不存在，請重新選擇。', UNAUTHORIZED: '身分憑證已失效，請重新加入或明確撤銷舊主持人身分。',
@@ -56,7 +57,52 @@ export function parseLobby(value: unknown): LobbyState {
       !Number.isInteger(match.palette) || match.palette < 0 || match.palette > 3 || typeof match.paired !== 'boolean' || typeof match.matchId !== 'string' ||
       !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(match.matchId) ||
       !Number.isSafeInteger(match.matchNumber) || match.matchNumber < 1)) throw new Error('競賽場次格式錯誤。')
-  return { ...(match ? { competition: { palette: match.palette, teamNames: match.teamNames, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
+  const question = match?.question
+  if (match?.suddenState !== undefined && !['ready', 'playing', 'draw', 'A', 'B'].includes(match.suddenState)) {
+    throw new Error('驟死賽狀態不完整。')
+  }
+  const betweenRounds = data.room.status === 'playing' && match?.selection &&
+    match.selection.round > 1 && data.room.currentQuestion === (match.selection.round - 1) * 5
+  if (match && (Boolean(question) !== (data.room.status === 'playing' && !betweenRounds) || question && (
+    ((question.deadline !== undefined || question.serverNow !== undefined) &&
+      (!Number.isSafeInteger(question.deadline) || !Number.isSafeInteger(question.serverNow) ||
+        question.deadline! - question.serverNow! > 10000)) ||
+    typeof question.id !== 'string' || !question.id || ![0,1,2,3].includes(question.round) ||
+    !Number.isInteger(question.number) || question.number < 1 || (question.round !== 0 && question.number > 5) ||
+    !Array.isArray(question.scores) || question.scores.length !== 2 ||
+    !question.scores.every(n => Number.isSafeInteger(n) && n >= 0) ||
+    (question.verdict !== undefined && (!['A', 'B', 'none'].includes(question.verdict) || question.deadline === undefined ||
+      !Number.isSafeInteger(question.revision) || question.revision! < 1 || typeof question.locked !== 'boolean')) ||
+    (data.viewer.role === 'host' || question.verdict !== undefined ? typeof question.answer !== 'string' : question.answer !== undefined)
+  ))) throw new Error('競賽題目資料格式錯誤。')
+  const summary = match?.summary
+  if (summary !== undefined) {
+    const invalid = new Error('結算與比分不一致，請重新整理。')
+    if (!summary || !question?.locked || !Array.isArray(summary.rounds) || summary.rounds.length !== 3 ||
+        !Array.isArray(summary.totals) || summary.totals.length !== 2) throw invalid
+    const rows = summary.extra === null ? summary.rounds : [...summary.rounds, summary.extra]
+    let a = 0, b = 0
+    for (const [i, row] of rows.entries()) {
+      if (!Array.isArray(row) || row.length !== 3 || !row.every(n => Number.isSafeInteger(n) && n >= 0) ||
+          (i < 3 ? row[0] + row[1] + row[2] !== 5 : row[0] + row[1] > 1 || a !== b)) throw invalid
+      a += row[0]
+      b += row[1]
+    }
+    if (a !== summary.totals[0] || b !== summary.totals[1] || a !== question.scores[0] || b !== question.scores[1] ||
+        summary.winner !== (a === b ? 'draw' : a > b ? 'A' : 'B')) throw invalid
+  }
+  const selection = match?.selection
+  if (selection !== undefined && (!selection || ![1, 2, 3].includes(selection.round) ||
+      !['A', 'B'].includes(selection.starter) || !['A', 'B', null].includes(selection.turn) || !Array.isArray(selection.options) ||
+      selection.options.length !== 8 || !selection.options.every(option => option &&
+        typeof option.id === 'string' && typeof option.name === 'string' &&
+        typeof option.reason === 'string' && ['A', 'B', null].includes(option.pickedBy)) ||
+      (selection.turn === null
+        ? !['A', 'B'].every(team => selection.options.filter(o => o.pickedBy === team).length === 1) ||
+          !selection.options.some(o => o.id === selection.systemTopicId && !o.pickedBy)
+        : selection.systemTopicId !== null) ||
+      new Set(selection.options.map(option => option.id)).size !== 8)) throw new Error('選題狀態不完整，請重新整理。')
+  return { ...(match ? { competition: { summary, suddenState: match.suddenState, question, selection, palette: match.palette, teamNames: match.teamNames, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
 }
 

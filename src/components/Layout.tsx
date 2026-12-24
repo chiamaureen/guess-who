@@ -1,3 +1,4 @@
+import { competitionEnabled } from "../lib/features";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { ArrowUpRight } from "./ArrowUpRight";
 
@@ -31,7 +32,7 @@ export function Layout() {
             怎麼玩？
           </Link>
           <NavLink className="nav-join" to="/join">
-            加入遊戲 <span aria-hidden="true"><ArrowUpRight /></span>
+            {competitionEnabled ? "配對公共螢幕" : "加入遊戲"} <span aria-hidden="true"><ArrowUpRight /></span>
           </NavLink>
         </nav>
       </header>
