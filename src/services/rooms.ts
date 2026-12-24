@@ -74,7 +74,7 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
       const { total, canStart, reason, groups } = result
       if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 ||
           typeof canStart !== 'boolean' || typeof reason !== 'string' || !Array.isArray(groups) ||
-          groups.length !== 8 || !groups.every(group => group && typeof group.name === 'string' &&
+          ![8, 10].includes(groups.length) || !groups.every(group => group && typeof group.name === 'string' &&
             Number.isSafeInteger(group.available) && group.available >= 0 && group.available <= total &&
             ['disabled', 'empty', 'random', 'team'].includes(group.eligibility))) {
         throw new Error('題庫容量回應不完整，請重新檢查。')
@@ -190,7 +190,7 @@ export function createRoomService(options: { storage?: () => StoragePort; lock?:
       return locked(async () => {
         const host = await ensureHost()
         const data = await api('get-question-groups', {}, { 'x-host-credential': host.credential })
-        if (!Array.isArray(data.groups) || data.groups.length !== 8 || !data.groups.every(group => group && typeof group.id === 'string' && typeof group.categoryId === 'string' && typeof group.name === 'string' && typeof group.slug === 'string' && Number.isInteger(group.available) && group.available >= 0 && typeof group.selectable === 'boolean' && (!group.selectable || group.available >= 15) && typeof group.reason === 'string') || new Set(data.groups.map(group => group.id)).size !== 8) throw new Error('題庫分組回應不正確，暫不允許建立房間。')
+        if (!Array.isArray(data.groups) || ![8, 10].includes(data.groups.length) || !data.groups.every(group => group && typeof group.id === 'string' && typeof group.categoryId === 'string' && typeof group.name === 'string' && typeof group.slug === 'string' && Number.isInteger(group.available) && group.available >= 0 && typeof group.selectable === 'boolean' && (!group.selectable || group.available >= 15) && typeof group.reason === 'string') || new Set(data.groups.map(group => group.id)).size !== data.groups.length) throw new Error('題庫分組回應不正確，暫不允許建立房間。')
         return data.groups as QuestionGroup[]
       })
     },

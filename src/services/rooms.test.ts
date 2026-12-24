@@ -30,10 +30,10 @@ function fixture() {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe('room session persistence', () => {
-  it('uses one persistent host identity for availability and retries the same group selection after response loss', async () => {
+  it.each([8, 10])('retries the same selection with one host identity across %i groups', async length => {
     const { service, api } = fixture()
     const original = api.getMockImplementation()!
-    const groups = Array.from({ length: 8 }, (_, index) => ({ id: `20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, categoryId, name: `Group ${index}`, slug: `group-${index}`, available: index === 0 ? 15 : 0, selectable: index === 0, reason: index === 0 ? '' : 'NOT READY' }))
+    const groups = Array.from({ length }, (_, index) => ({ id: `20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, categoryId, name: `Group ${index}`, slug: `group-${index}`, available: index === 0 ? 15 : 0, selectable: index === 0, reason: index === 0 ? '' : 'NOT READY' }))
     let lost = true
     api.mockImplementation(async (...args) => {
       if (args[0] === 'get-question-groups') return { groups }

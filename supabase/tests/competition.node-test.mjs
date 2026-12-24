@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { seedTiedRegulation, applyCompetitionMigration, competitionMigration } from './competition-migration.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -802,3 +803,33 @@ for (const names of ['default','custom','mixed']) {
     assert.equal((await database.query('SELECT count(*)::int n FROM public.host_question_history')).rows[0].n,16)
   })
 }
+
+test('expanded catalog keeps all ten topics on capacity and paired selection screens', async t => {
+  const { request, lookup, control, database } = await competition(t)
+  const sql = await readFile(new URL('../expand-question-groups.sql', import.meta.url), 'utf8')
+  await database.exec(sql)
+  await database.exec(sql)
+  const result = await request('competition-capacity', lookup, control)
+  assert.equal(result.data.groups.length, 10)
+  const display = await request('join-room', { ...lookup, display: true, joinKey: nonce() })
+  const options = display.data.competition.selection.options
+  assert.equal(options.length, 10)
+  for (const name of ['歷史人物', 'YouTuber / 網紅', '台灣藝人']) {
+    assert.equal(options.find(o => o.name === name)?.reason, '無可用人物')
+  }
+  await seedGameFixtures(database, 15)
+  await database.exec(`
+    INSERT INTO public.celebrity_categories
+      SELECT c.id,g.category_id FROM public.celebrities c CROSS JOIN public.question_groups g ON CONFLICT DO NOTHING;
+    INSERT INTO public.celebrity_question_groups
+      SELECT c.id,g.id FROM public.celebrities c CROSS JOIN public.question_groups g
+  `)
+  const { matchId, selection } = display.data.competition
+  let turn = selection.turn
+  for (const option of options.slice(-2)) {
+    const pick = await request('pick-topic', { ...lookup, matchId, turn, round: 1, topicId: option.id }, control)
+    turn = pick.data.competition.selection.turn
+  }
+  assert.equal(turn, null)
+  assert.equal((await database.query('SELECT DISTINCT celebrity_id FROM public.competition_plan')).rows.length, 5)
+})

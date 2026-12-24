@@ -15,7 +15,7 @@ export interface SelectionInput {
 }
 
 function planner({ topics, buckets, cycleTopics = [] }: Inventory, rounds: number) {
-  if (topics.length !== 8) throw new Error('Unexpected competition topic count')
+  if (![8, 10].includes(topics.length)) throw new Error('Unexpected competition topic count')
   const bits = topics.map((_, index) => 1 << index)
   // Hall's condition: every subset of topics must have at least as many
   // distinct people in its union as the number of slots assigned to it.

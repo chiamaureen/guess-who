@@ -94,14 +94,14 @@ export function parseLobby(value: unknown): LobbyState {
   const selection = match?.selection
   if (selection !== undefined && (!selection || ![1, 2, 3].includes(selection.round) ||
       !['A', 'B'].includes(selection.starter) || !['A', 'B', null].includes(selection.turn) || !Array.isArray(selection.options) ||
-      selection.options.length !== 8 || !selection.options.every(option => option &&
+      ![8, 10].includes(selection.options.length) || !selection.options.every(option => option &&
         typeof option.id === 'string' && typeof option.name === 'string' &&
         typeof option.reason === 'string' && ['A', 'B', null].includes(option.pickedBy)) ||
       (selection.turn === null
         ? !['A', 'B'].every(team => selection.options.filter(o => o.pickedBy === team).length === 1) ||
           !selection.options.some(o => o.id === selection.systemTopicId && !o.pickedBy)
         : selection.systemTopicId !== null) ||
-      new Set(selection.options.map(option => option.id)).size !== 8)) throw new Error('選題狀態不完整，請重新整理。')
+      new Set(selection.options.map(option => option.id)).size !== selection.options.length)) throw new Error('選題狀態不完整，請重新整理。')
   return { ...(match ? { competition: { summary, suddenState: match.suddenState, question, selection, palette: match.palette, teamNames: match.teamNames, paired: match.paired, matchId: match.matchId, matchNumber: match.matchNumber } } : {}),
     room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
 }
