@@ -26,6 +26,8 @@ describe('page entry points', () => {
     const html = renderToStaticMarkup(<MemoryRouter><HomePage /></MemoryRouter>)
     const actions = html.match(/<div class="hero-actions">([\s\S]*?)<\/div>/)?.[1]
     expect(actions).toBeDefined()
+    expect(actions).toContain('建立房間')
+    expect(actions).toContain('加入房間')
     expect(actions?.match(/button-static/g)).toHaveLength(2)
     expect(actions).toContain('href="/host"')
     expect(actions).toContain('href="/join"')

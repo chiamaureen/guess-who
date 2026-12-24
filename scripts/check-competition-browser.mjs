@@ -41,7 +41,7 @@ try {
   }
   await page.route('**/*', intercept)
   await page.goto(base.href)
-  await page.getByRole('link', { name: '主持雙隊競賽', exact: true }).click({ timeout: 2000 })
+  await page.getByRole('link', { name: '建立房間', exact: true }).click({ timeout: 2000 })
   assert.equal(await page.getByRole('checkbox').count(), 0)
   await page.getByRole('button', { name: '建立雙隊競賽房間' }).click()
   await page.getByRole('button', { name: '確認上次競賽建房結果' }).waitFor()
@@ -74,7 +74,7 @@ try {
   })
   await display.route('**/*', intercept)
   await display.goto(base.href)
-  await display.getByRole('link', { name: '配對公共螢幕', exact: true }).first().click()
+  await display.getByRole('main').getByRole('link', { name: '加入房間', exact: true }).click()
   assert.equal(await display.getByLabel('你的暱稱').count(), 0)
   await display.getByLabel('房間代碼').fill(created[0])
   await display.getByRole('button', { name: '連接螢幕' }).click()
