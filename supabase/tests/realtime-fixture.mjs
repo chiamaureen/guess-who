@@ -1,13 +1,10 @@
-import { readFile, readdir } from 'node:fs/promises'
 import { createGameFixture, seedGameFixtures } from './game-fixture.mjs'
 import { createRoomHandler, RoomError } from '../functions/room-system/handler.ts'
 
-export const realtimeDraft = new URL('../migration-drafts/20261023180000_room_realtime.sql', import.meta.url)
 
 export async function createRealtimeFixture(origin = 'http://localhost:5173', people = 30) {
   const fixture = await createGameFixture(origin)
   const database = fixture.database
-  if (!(await readdir(new URL('../migrations/', import.meta.url))).includes('20261023180000_room_realtime.sql')) await database.exec(await readFile(realtimeDraft, 'utf8'))
   await seedGameFixtures(database, people)
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
   const privateJwk = { ...await crypto.subtle.exportKey('jwk', pair.privateKey), kid: 'local-realtime-fixture', alg: 'ES256' }
@@ -17,7 +14,7 @@ export async function createRealtimeFixture(origin = 'http://localhost:5173', pe
     try { return (await transaction.query('SELECT public.room_realtime_grant($1::jsonb) AS data', [JSON.stringify(input)])).rows[0].data }
     catch (error) { throw new RoomError(error.code === 'P0001' ? error.message : 'INTERNAL_ERROR') }
   })
-  const roomHandler = createRoomHandler(config, { rateLimit: input => fixture.rpc('rate', '', input), action: (action, input) => fixture.rpc('room', action, input), realtimeGrant: grant })
+  const roomHandler = createRoomHandler(config, { rateLimit: input => fixture.rpc('rate', '', input), action: (action, input) => fixture.rpc('room', action, input), groupAction: (action, input) => fixture.rpc('group', action, input), realtimeGrant: grant })
   const claims = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
   const verify = async token => {
     try {

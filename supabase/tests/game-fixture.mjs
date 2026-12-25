@@ -60,7 +60,7 @@ export async function createGameFixture(origin = 'http://localhost:5173', { befo
   await database.exec(await readFile(new URL('../seed.sql', import.meta.url), 'utf8'))
   const rpc = async (kind, action, input) => database.transaction(async transaction => {
     await transaction.exec('SET LOCAL ROLE service_role')
-    const sql = kind === 'rate' ? 'SELECT public.room_system_rate_limit($1::jsonb) AS data' : `SELECT public.${kind === 'game' ? 'game_engine_action' : 'room_system_action'}($1,$2::jsonb) AS data`
+    const sql = kind === 'rate' ? 'SELECT public.room_system_rate_limit($1::jsonb) AS data' : `SELECT public.${kind === 'game' ? 'game_engine_action' : kind === 'group' ? 'room_group_action' : 'room_system_action'}($1,$2::jsonb) AS data`
     try { return (await transaction.query(sql, kind === 'rate' ? [JSON.stringify(input)] : [action, JSON.stringify(input)])).rows[0].data }
     catch (error) { throw new RoomError(error.code === 'P0001' ? error.message : 'INTERNAL_ERROR') }
   })

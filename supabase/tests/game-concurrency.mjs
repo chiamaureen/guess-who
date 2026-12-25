@@ -29,7 +29,6 @@ if (!process.env.PG_BIN_DIR || !process.env.PG_DRIVER_MODULE) {
       if(file==='20261025010000_question_groups.sql') await pool.query(await readFile(new URL('../seed.sql',import.meta.url),'utf8'))
       await pool.query(await readFile(new URL(file,migrations),'utf8'))
     }
-    if(process.env.PG_TEST_REALTIME==='1' && !migrationFiles.includes('20261023180000_room_realtime.sql')) await pool.query(await readFile(new URL('../migration-drafts/20261023180000_room_realtime.sql',import.meta.url),'utf8'))
     await pool.query(await readFile(new URL('../seed.sql',import.meta.url),'utf8'))
     await seedGameFixtures(pool,45)
     const version=(await pool.query('SHOW server_version')).rows[0].server_version

@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import WebSocket from 'ws'
 import { startRealtimeBrowserFixture } from '../supabase/tests/realtime-browser-fixture.mjs'
 
-const base = process.env.QA_BASE_URL ?? 'http://localhost:5173/guess-who/'
+import { createServer } from 'vite'
+
+const smoke = process.argv.includes('--smoke')
+const server = await createServer({
+  envFile: false,
+  define: {
+    'import.meta.env.VITE_ENABLE_REALTIME': JSON.stringify('true'),
+    'import.meta.env.VITE_ENABLE_COMPETITION': JSON.stringify('false'),
+    'import.meta.env.VITE_SUPABASE_URL': JSON.stringify('https://abcdefghijklmnopqrst.supabase.co'),
+    'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify('sb_publishable_fixture'),
+  },
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+})
+await server.listen()
+const base = server.resolvedUrls.local[0]
 const origin = new URL(base).origin
 const artifacts = '/tmp/guess-who-phase7-browser'
 await mkdir(artifacts, { recursive: true, mode: 0o700 })
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
 const fixture = await startRealtimeBrowserFixture(origin)
+await fixture.database.exec(await readFile(new URL('../supabase/expand-question-groups.sql', import.meta.url), 'utf8'))
+await fixture.database.exec(`INSERT INTO public.celebrity_question_groups(celebrity_id,group_id)
+  SELECT m.celebrity_id,g.id FROM public.celebrity_categories m JOIN public.question_groups g ON g.category_id=m.category_id`)
 const contexts = []
 const checks = []
 const errors = []
@@ -89,7 +106,7 @@ try {
   let invite
   await check('Host creates room; first Player join automatically updates waiting-room list', async () => {
     await host.goto(`${base}#/host`)
-    await host.getByRole('checkbox').first().check()
+    await host.locator('input[type=checkbox]:enabled').first().check({ force: true })
     await host.getByRole('button', { name: '建立房間', exact: true }).click()
     await host.locator('[data-sync-status="connected"]').waitFor({ timeout: 20000 })
     invite = await host.getByLabel('玩家邀請連結').inputValue()
@@ -100,6 +117,36 @@ try {
     await playerA.locator('[data-sync-status="connected"]').waitFor()
     await host.getByText('P7-A', { exact: true }).waitFor()
   })
+  if (smoke) {
+    await check('Two browsers receive the next photo before the polling interval', async () => {
+      await host.getByRole('button', { name: '開始遊戲', exact: true }).click()
+      await waitQuestion(playerA, 1, false)
+      await host.getByRole('button', { name: '揭曉答案', exact: true }).click()
+      await waitQuestion(playerA, 1, true)
+      await sleep(4800)
+      const start = Date.now()
+      await host.getByRole('button', { name: '下一題', exact: true }).click()
+      await waitQuestion(playerA, 2, false)
+      const elapsed = Date.now() - start
+      console.log({ playerPhotoMs: elapsed })
+      assert.ok(elapsed < 2000)
+      assert.equal(await playerA.locator('.game-answer h3').count(), 0)
+      assert.equal(errors.length, 0)
+    })
+    await check('Player receives a reveal via Polling when Realtime is unavailable', async () => {
+      await playerA.route('**/get-realtime-ticket', route => route.fulfill({
+        status: 503,
+        headers: { 'Access-Control-Allow-Origin': origin },
+        json: { error: { code: 'SERVICE_UNAVAILABLE' } },
+      }))
+      await playerA.reload()
+      await playerA.locator('[data-sync-status="unavailable"]').waitFor({ timeout: 15000 })
+      await waitQuestion(playerA, 2, false)
+      await host.getByRole('button', { name: '揭曉答案', exact: true }).click()
+      await playerA.getByText('QUESTION 2 / 15 · 已揭曉', { exact: true }).waitFor({ timeout: 15000 })
+      assert.equal(errors.length, 0)
+    })
+  } else {
   await check('Host and two independent Players subscribe; second Player joins, leaves and rejoins automatically', async () => {
     await playerB.goto(invite)
     await playerB.getByLabel('你的暱稱').fill('P7-B')
@@ -194,6 +241,7 @@ try {
     }
     await eventually(() => fixture.members().length === 0)
   })
+  }
 } catch {
   checks.push({ name: stage, result: 'FAIL', details: 'Raw errors and fixture tokens withheld; no Cloud requests.' })
   console.log(JSON.stringify({ diagnostic: { requests: fixture.requests.slice(-15), joins: fixture.joins.slice(-10), statuses: await Promise.all(pages.map(page => page.locator('[data-sync-status]').textContent().catch(() => null))) } }))
@@ -205,4 +253,5 @@ try {
   await Promise.all(contexts.map(context => context.close()))
   await browser?.close()
   await fixture.close()
+  await server.close()
 }

@@ -1,9 +1,11 @@
+import { pollingInterval } from './room-polling'
 import { RoomApiError } from './room-api'
 import type { RealtimeTicket, RoomSnapshot, SyncStatus } from '../types/realtime'
 
 export interface SyncConnection { close(): void }
 export interface SyncOptions {
-  read(): Promise<RoomSnapshot>
+  paused?: boolean
+  read(previous: RoomSnapshot | null): Promise<RoomSnapshot>
   ticket(): Promise<RealtimeTicket>
   connect(ticket: RealtimeTicket, message: (payload: unknown) => void, status: (value: string) => void, signal: AbortSignal): Promise<SyncConnection>
   snapshot(value: RoomSnapshot): void
@@ -11,101 +13,171 @@ export interface SyncOptions {
 }
 
 export function createRoomSync(options: SyncOptions) {
-  let disposed = false
+  let stopped = false
+  let paused = options.paused ?? false
   let reading = false
   let dirty = false
-  let connecting = false
-  let startedConnection = false
-  let unauthorized = false
   let subscribed = false
-  let roomId = ''
+  let previous: RoomSnapshot | null = null
   let mutations = 0
   let epoch = 0
   let lastRead = -Infinity
   let blockedUntil = 0
-  let attempt = 0
+  let readFailures = 0
+  let connectionFailures = 0
   let connection: SyncConnection | undefined
+  let controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let renewTimer: ReturnType<typeof setTimeout> | undefined
-  const abort = new AbortController()
-  const clear = () => { clearTimeout(timer); clearTimeout(reconnectTimer); clearTimeout(renewTimer); connection?.close(); connection = undefined }
+
+  const backoff = (attempt: number) => Math.min(30000, 1000 * 2 ** Math.min(attempt, 5))
   const terminal = (error: unknown) => error instanceof RoomApiError && [401, 403, 410].includes(error.status)
-  const delay = (error: unknown) => error instanceof RoomApiError && error.status === 429 ? error.retryAfter * 1000 + 250 : Math.min(30000, 1000 * 2 ** Math.min(attempt++, 5))
-  const schedule = () => {
-    if (disposed || unauthorized || reading || mutations || !dirty || timer) return
-    timer = setTimeout(() => { timer = undefined; void read() }, Math.max(250, blockedUntil - Date.now(), lastRead + 1500 - Date.now()))
+  const respectLimit = (error: unknown) => {
+    if (error instanceof RoomApiError && error.status === 429) {
+      blockedUntil = Math.max(blockedUntil, Date.now() + error.retryAfter * 1000 + 250)
+    }
   }
-  const invalidate = () => { if (!disposed && !unauthorized) { dirty = true; schedule() } }
-  const denied = () => { unauthorized = true; clear(); dirty = false; startedConnection = true; options.status('unauthorized', '房間授權已失效，已停止即時訂閱。請重新驗證身分。') }
-  const reconnect = (error?: unknown) => {
-    if (disposed || unauthorized || reconnectTimer) return
+  const disconnect = () => {
     subscribed = false
-    options.status('reconnecting', '連線中斷，正在自動恢復…')
-    reconnectTimer = setTimeout(() => { reconnectTimer = undefined; void open() }, delay(error))
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    controller?.abort()
+    controller = undefined
+    connection?.close()
+    connection = undefined
   }
-  const open = async () => {
-    if (disposed || unauthorized || connecting) return
-    connecting = true
+  const stop = () => {
+    stopped = true
+    clearTimeout(timer)
+    disconnect()
+  }
+  const denied = () => {
+    stop()
+    options.status('unauthorized', '房間已關閉、過期或授權失效，已停止自動更新。請重新驗證身分。')
+  }
+
+  // Notifications and fallback polls share one queue. A hint can replace a
+  // pending poll, but never bypass Retry-After or overlap an in-flight read.
+  const schedule = () => {
+    clearTimeout(timer)
+    if (stopped || paused || reading || mutations || (!dirty && subscribed)) return
+    const delay = dirty ? Math.max(100, lastRead + 500 - Date.now()) : pollingInterval(previous)
+    timer = setTimeout(() => {
+      if (Date.now() < blockedUntil) { dirty = true; schedule() }
+      else void read()
+    }, Math.max(delay, blockedUntil - Date.now()))
+  }
+  const invalidate = () => {
+    if (stopped || paused || dirty) return
+    dirty = true
+    schedule()
+  }
+  const retry = (error?: unknown) => {
+    disconnect()
+    respectLimit(error)
+    const unavailable = error instanceof RoomApiError && [400, 404, 503].includes(error.status)
+    options.status(unavailable ? 'unavailable' : 'reconnecting', '即時連線暫時中斷，已改用 Polling 自動更新，正在嘗試重連。')
+    reconnectTimer = setTimeout(open, unavailable ? 60000 : backoff(connectionFailures++))
+  }
+  async function open() {
+    reconnectTimer = undefined
+    if (stopped || paused || !previous) return
+    if (Date.now() < blockedUntil) {
+      reconnectTimer = setTimeout(open, blockedUntil - Date.now())
+      return
+    }
+    disconnect()
+    controller = new AbortController()
+    const { signal } = controller
     try {
       const ticket = await options.ticket()
-      if (disposed) return
-      if (ticket.topic !== `gw-room:${roomId}`) throw new RoomApiError('INVALID_REALTIME_TOPIC', 503, '即時同步房間不符。')
-      connection?.close(); connection = undefined
-      clearTimeout(renewTimer)
+      if (signal.aborted) return
+      if (ticket.topic !== `gw-room:${previous.lobby.room.id}`) throw new RoomApiError('INVALID_REALTIME_TOPIC', 503, '即時同步房間不符。')
       const next = await options.connect(ticket, payload => {
-        if (payload && typeof payload === 'object' && Object.keys(payload).length === 1 && (payload as { changed?: unknown }).changed === true) invalidate()
+        if (!signal.aborted && payload && typeof payload === 'object' && Object.keys(payload).length === 1 && (payload as { changed?: unknown }).changed === true) invalidate()
       }, status => {
-        if (disposed) return
+        if (signal.aborted) return
         if (status === 'SUBSCRIBED') {
           subscribed = true
-          clearTimeout(reconnectTimer); reconnectTimer = undefined; attempt = 0
+          connectionFailures = 0
           options.status('connected', '即時同步已連線')
           invalidate()
-        } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) reconnect()
-      }, abort.signal)
-      if (disposed) { next.close(); return }
+        } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+          const wasSubscribed = subscribed
+          retry()
+          if (wasSubscribed) schedule()
+        }
+      }, signal)
+      if (signal.aborted) { next.close(); return }
       connection = next
       const remaining = Date.parse(ticket.expiresAt) - Date.now()
-      renewTimer = setTimeout(() => { void open() }, Math.max(1000, remaining > 90000 ? remaining - 60000 : remaining))
+      reconnectTimer = setTimeout(() => {
+        void open()
+        schedule()
+      }, Math.max(1000, remaining > 90000 ? remaining - 60000 : remaining))
     } catch (error) {
-      if (disposed) return
+      if (signal.aborted) return
       if (terminal(error)) denied()
-      else if (error instanceof RoomApiError && [400, 404, 503].includes(error.status)) options.status('unavailable', '即時同步尚未部署或授權設定不完整；目前仍可手動更新。')
-      else reconnect(error)
-    } finally { connecting = false }
+      else retry(error)
+    }
+  }
+  const publish = (value: RoomSnapshot) => {
+    previous = value
+    readFailures = 0
+    options.snapshot(value)
+    if (value.lobby.room.status === 'finished') {
+      stop()
+      options.status('stopped', '房間已結束，已停止自動更新。')
+    } else if (subscribed) options.status('connected', '即時同步已連線')
+    else if (!controller && !reconnectTimer) void open()
   }
   const read = async () => {
-    if (disposed || unauthorized || reading || mutations) return
-    reading = true; dirty = false; lastRead = Date.now()
+    if (stopped || paused || reading || mutations) return
+    reading = true
+    dirty = false
+    lastRead = Date.now()
     const current = epoch
     try {
-      const result = await options.read()
-      if (disposed) return
-      if (current === epoch) { roomId = result.lobby.room.id; options.snapshot(result) }
-      else dirty = true
-      if (subscribed) options.status('connected', '即時同步已連線')
-      if (!startedConnection) { startedConnection = true; void open() }
+      const result = await options.read(previous)
+      if (!stopped && current === epoch) publish(result)
     } catch (error) {
-      if (disposed) return
-      if (terminal(error)) denied()
-      else { dirty = true; blockedUntil = Date.now() + delay(error); options.status('reconnecting', '無法更新狀態，將自動重試…') }
+      respectLimit(error)
+      if (stopped || current !== epoch) return
+      if (terminal(error) || (error instanceof RoomApiError && error.status === 404)) denied()
+      else {
+        dirty = true
+        blockedUntil = Math.max(blockedUntil, Date.now() + backoff(readFailures++))
+        options.status('reconnecting', '無法更新狀態，將自動重試…')
+      }
     } finally { reading = false; schedule() }
   }
   return {
     start() { options.status('connecting', '正在連接即時同步…'); invalidate() },
     invalidate,
-    reconnect() { if (!disposed) { invalidate(); void open() } },
+    reconnect: invalidate,
+    setPaused(value: boolean) {
+      if (stopped || paused === value) return
+      paused = value
+      if (paused) {
+        epoch++
+        dirty = false
+        clearTimeout(timer)
+        disconnect()
+      } else invalidate()
+    },
     async mutate(operation: () => Promise<RoomSnapshot>) {
-      if (disposed || unauthorized) throw new RoomApiError('UNAUTHORIZED', 401, '房間授權已失效。')
+      if (stopped) throw new RoomApiError('UNAUTHORIZED', 401, '房間授權已失效。')
       const current = ++epoch
       mutations++
+      clearTimeout(timer)
       try {
         const result = await operation()
-        if (!disposed && current === epoch) options.snapshot(result)
-        else dirty = true
+        if (!stopped && current === epoch) publish(result)
+      } catch (error) {
+        respectLimit(error)
+        throw error
       } finally { mutations--; schedule() }
     },
-    close() { disposed = true; epoch++; abort.abort(); clear() },
+    close: stop,
   }
 }
