@@ -319,7 +319,7 @@ async function main(resumeDirectory,setupDirectory,liveDirectory) {
     })
     else await check(`new anonymous Host creates ${release ? 'English-singers group' : 'political-only'} room; independent Player joins via invitation`, async () => {
       await host.goto(`${base}#/host`)
-      const selection = host.getByRole('checkbox', { name: release ? /英語歌手/ : '政治人物' })
+      const selection = host.getByRole('checkbox', { name: release ? /(?:外國|英語)歌手/ : '政治人物' })
       await selection.waitFor()
       if(release) {
         assert.equal(await host.getByRole('checkbox').count(),8)
@@ -420,7 +420,7 @@ async function main(resumeDirectory,setupDirectory,liveDirectory) {
     if(release) await check('same Host sees exhausted group disabled; direct grouped creation rejected before creating another room; history never reset',async()=>{
       await pace(3,1)
       await host.goto(`${base}#/host`)
-      const selection=host.getByRole('checkbox',{name:/英語歌手/})
+      const selection=host.getByRole('checkbox',{name:/(?:外國|英語)歌手/})
       await selection.waitFor()
       assert.equal(await selection.isDisabled(),true)
       assert.equal(await host.getByRole('button',{name:'建立房間',exact:true}).isDisabled(),true)

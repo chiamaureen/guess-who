@@ -171,8 +171,8 @@ export function GamePanel({
           ) : (
             <p className="game-answer" role="status">
               {playing
-                ? "先口頭猜猜看，等待主持人揭曉答案。"
-                : "本題未揭曉，遊戲已結束。"}
+                ? ""
+                : "遊戲已結束。"}
             </p>
           )}
           {host && playing && (
