@@ -147,7 +147,12 @@ if(chromium) {
         await page.getByRole('heading',{name:'房間已結束',exact:true}).waitFor()
         assert.equal(await page.locator('.game-panel.lobby-panel').count(),0)
       }
-      assert.equal(await player.locator('.self-label').count(),1)
+      for (const client of [host, player]) {
+        const main = client.getByRole('main')
+        assert.equal(await main.locator('button, a, details, input, .lobby-panel, .self-label').count(), 0)
+        assert.equal(await main.getByRole('status').innerText(), '主持人已關閉房間，不能再加入。')
+        assert.match(await main.locator('.lobby-meta').innerText(), /已關閉\s*每場 15 題\s*到期：/)
+      }
       assert.equal(new URL(player.url()).hash,`#/room/${code}`)
       await host.goto(`${base}#/host`)
       await host.getByRole('checkbox').first().check()

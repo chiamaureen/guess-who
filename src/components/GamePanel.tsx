@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { roomService } from "../services/rooms";
 import { useAction } from "../hooks/useAction";
 import type { GameAction, GameState } from "../types/game-engine";
@@ -94,9 +94,13 @@ export function GamePanel({
   const busy = action.loading || !state;
   const host = state?.viewer.role === "host";
   const playing = roomStatus === "playing";
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (playing) panel.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [playing, code]);
   const question = state?.question;
   return (
-    <section className="game-panel lobby-panel" aria-label="遊戲區域">
+    <section ref={panel} className="game-panel lobby-panel" aria-label="遊戲區域">
       <div className="player-list-heading">
         <h2>
           猜猜我是誰{" "}

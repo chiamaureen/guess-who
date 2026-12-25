@@ -12,7 +12,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
     (invitationCode ?? params.get("code") ?? "").toUpperCase().slice(0, 6),
   );
   const [nickname, setNickname] = useState("");
-  const [display, setDisplay] = useState(competitionEnabled && !invitationCode && !params.has("code"));
+  const [display, setDisplay] = useState(competitionEnabled && !invitationCode && (!params.has("code") || params.get("display") === "1"));
   const action = useAction();
   return (
     <section className="inner-page join-page">
@@ -28,7 +28,7 @@ export function JoinRoomPage({ invitationCode }: { invitationCode?: string }) {
             <span className="accent">就等你啦！</span>
           </h1>
           <p className="page-description">
-            輸入主持人分享的房間代碼，
+            {params.has("code") && roomCode ? "已帶入房間代碼，" : "輸入主持人分享的房間代碼，"}
             <br />
             {display ? "全場共用一台螢幕，不需暱稱。" : "再取個好記的名字，準備一起猜猜看。"}
           </p>

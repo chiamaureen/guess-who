@@ -1111,6 +1111,10 @@ h2 {
   margin-block: 24px;
 }
 .saved-rooms a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   text-decoration: underline;
 }
 .identity-settings {
@@ -1135,6 +1139,23 @@ h2 {
 }
 .danger {
   color: #a32828;
+}
+.lobby-page > .game-panel:first-child {
+  margin-top: 0;
+}
+.room-disclosures details {
+  border-top: 1px solid #ddd;
+}
+.room-disclosures details:last-child {
+  border-bottom: 1px solid #ddd;
+}
+.room-disclosures summary {
+  cursor: pointer;
+  padding: 18px 0;
+  font-weight: 700;
+}
+.room-disclosures .lobby-panel {
+  margin-bottom: 16px;
 }
 .lobby-grid {
   display: grid;

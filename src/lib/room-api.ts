@@ -106,9 +106,9 @@ export function parseLobby(value: unknown): LobbyState {
     room: { id: data.room.id, code: data.room.code, status: data.room.status, currentQuestion: data.room.currentQuestion, totalQuestions: 15, expiresAt: data.room.expiresAt }, categories: data.categories.map(category => ({ id: category.id, name: category.name, slug: category.slug })), players: data.players.map(player => ({ id: player.id, nickname: player.nickname, joinedAt: player.joinedAt })), viewer: { id: data.viewer.id, role: data.viewer.role } }
 }
 
-export function invitationUrl(code: string, baseUrl: string, origin: string) {
+export function invitationUrl(code: string, baseUrl: string, origin: string, mode: 'player' | 'display' = 'player') {
   if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('房間代碼格式錯誤。')
   const url = new URL(baseUrl, origin)
-  url.hash = `/room/${code}`
+  url.hash = mode === 'display' ? `/join?code=${code}&display=1` : `/room/${code}`
   return url.href
 }
