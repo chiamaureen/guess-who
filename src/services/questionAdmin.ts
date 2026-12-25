@@ -4,7 +4,7 @@ import { readSupabaseConfig } from '../lib/supabase-config'
 export interface Details {
   name: string
   english: string
-  qid: string
+  qid?: string
   group: string
   source: string
   author: string

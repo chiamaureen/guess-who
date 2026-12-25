@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { createServer } from 'vite'
-import { createGameFixture } from '../supabase/tests/game-fixture.mjs'
+import { createAdminFixture } from '../supabase/tests/admin-fixture.mjs'
 import { handleAdmin } from '../supabase/functions/question-admin/handler.ts'
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
-const { database: db } = await createGameFixture()
+const { database: db } = await createAdminFixture()
 function pattern(width, height) {
   const pixels = Buffer.alloc(width * height * 3)
   for (let i = 0; i < width * height; i++) {
@@ -125,6 +125,7 @@ try {
       })
     if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204 })
     if (url.pathname !== '/functions/v1/question-admin') return route.abort()
+    if (req.postDataJSON()?.op === 'edit') assert.ok(!Object.hasOwn(req.postDataJSON().payload, 'reviewed'))
     if (failOnce && req.postDataJSON()?.payload?.details?.qid === 'Q1103') {
       failOnce = false
       return route.fulfill({ status: 409, json: { error: 'INVALID' } })
@@ -171,11 +172,15 @@ try {
   await page.getByLabel('密碼').fill('local-fixture')
   await click('登入後台')
   await click('新增人物')
+  const manualQid = page.getByLabel('Wikidata QID（選填）')
+  await manualQid.fill('Q0')
+  assert.equal(await manualQid.evaluate(input => input.checkValidity()), false)
+  await manualQid.fill('')
+  assert.equal(await manualQid.evaluate(input => input.checkValidity()), true)
   await page.locator('select[name=group]').selectOption({ index: 1 })
   assert.equal(await page.locator('[name=license],[name=credit],[name=evidence],[name=rights]').count(), 0)
   for (const [name, value] of Object.entries({
     name: '測試人物',
-    qid: 'Q321',
     source: 'https://example.org/source',
     url: 'https://example.org/photo',
     author: 'example',
@@ -258,6 +263,20 @@ try {
   await page.getByText('測試人物').waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await fits()
+  await page.getByRole('row').filter({ hasText: '測試人物' }).getByRole('button', { name: '查看' }).click()
+  await click('編輯資料')
+  const editEnglish = page.locator('input[name=english]')
+  await editEnglish.fill('Discard')
+  await click('取消編輯')
+  await click('編輯資料')
+  assert.equal(await editEnglish.inputValue(), '')
+  await editEnglish.fill('Corrected')
+  await fits()
+  assert.equal(await page.locator('.qa-editor input[type=checkbox]').count(), 0)
+  await click('儲存變更')
+  await page.locator('.qa-editor p').filter({ hasText: 'Corrected' }).waitFor()
+  assert.equal(await previewImage.getAttribute('src'), submittedCrop)
+  await click('返回列表')
   const operations = page.locator('tbody tr td:last-child')
   assert.deepEqual(await operations.allInnerTexts(), ['查看', '查看', '查看'])
   assert.equal(await operations.getByRole('button').count(), 3)

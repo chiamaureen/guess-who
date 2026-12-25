@@ -49,9 +49,9 @@ function ReviewCard({ row, group, onReady }: { row: Item; group: string; onReady
         </h2>
         <p>
           {group} ·{' '}
-          <a href={'https://www.wikidata.org/wiki/' + d.qid} target="_blank" rel="noreferrer">
+          {d.qid ? <a href={'https://www.wikidata.org/wiki/' + d.qid} target="_blank" rel="noreferrer">
             {d.qid} ↗
-          </a>
+          </a> : '未提供 QID'}
         </p>
         <p>作者　{d.author}</p>
         <a href={d.source} target="_blank" rel="noreferrer">
@@ -109,7 +109,7 @@ export function PendingReviews({ rows, groups, query, setQuery, open, submit }: 
             <ul>
               {selected.map((row) => (
                 <li key={row.id}>
-                  {row.details.name} · {group(row)} · {row.details.qid}
+                  {row.details.name} · {group(row)} · {row.details.qid || '未提供 QID'}
                 </li>
               ))}
             </ul>
@@ -196,7 +196,7 @@ export function PendingReviews({ rows, groups, query, setQuery, open, submit }: 
                 </td>
                 <th scope="row">{row.details.name}</th>
                 <td>{group(row)}</td>
-                <td>{row.details.qid}</td>
+                <td>{row.details.qid || '未提供 QID'}</td>
                 <td>{row.details.author}</td>
                 <td>
                   <button id={'view-' + row.id} onClick={() => open(row)}>

@@ -1,3 +1,4 @@
+import { createAdminFixture } from './admin-fixture.mjs'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -5,7 +6,7 @@ import sharp from 'sharp'
 import { createGameFixture } from './game-fixture.mjs'
 
 test('admin grants, revision checks, atomic review, deduplication and non-destructive disable', async (t) => {
-  const { database: db } = await createGameFixture()
+  const { database: db } = await createAdminFixture()
   t.after(() => db.close())
   const actor = crypto.randomUUID()
   const call = (op, payload = {}, role = 'service_role') =>
@@ -143,7 +144,7 @@ test('admin endpoint authenticates origin, key and user and ignores caller-suppl
 })
 
 test('batch decisions are atomic, versioned and scoped to pending rows', async (t) => {
-  const { database: db } = await createGameFixture()
+  const { database: db } = await createAdminFixture()
   t.after(() => db.close())
   const actor = crypto.randomUUID()
   const call = (op, payload = {}, role = 'service_role') =>
@@ -257,4 +258,95 @@ test('shared image upgrade rejects mismatches, keeps pending bytes and preserves
     assert.equal(row.linked, row.shared)
     assert.equal(row.preview, (row.shared ? photo : other).toString('base64'))
   }
+})
+
+test('manual submissions accept absent QIDs and still check metadata and duplicates', async t => {
+  const { database: db } = await createAdminFixture()
+  t.after(() => db.close())
+  const actor = crypto.randomUUID()
+  await db.query('insert into public.question_admins values ($1)', [actor])
+  await db.exec('SET ROLE service_role')
+  const call = async (op, payload = {}) => (await db.query(
+    'select public.question_admin_action($1,$2,$3) data', [actor, op, JSON.stringify(payload)]
+  )).rows[0].data
+  const details = { group: (await call('list')).groups[0].id, name: 'No ID',
+    source: 'https://example.org/source', url: 'https://example.org/photo', author: 'test' }
+  const image = async background => (await sharp({ create: { width: 64, height: 64, channels: 3, background } })
+    .webp().toBuffer()).toString('base64')
+  const photo = await image('red')
+  const draft = await call('draft', { details: { ...details, qid: '' }, photo })
+  await call('submit', { id: draft.id, revision: 1, details })
+  await call('approve', { id: draft.id, revision: 2, reviewed: true })
+  for (const qid of ['Q0', '123', 'Q1x', 123, ['Q1']]) {
+    await assert.rejects(call('submit', { details: { ...details, qid }, photo }), /INVALID/)
+  }
+  await assert.rejects(call('submit', { details: { ...details, author: '' }, photo }), /INVALID/)
+  const secondPhoto = await image('blue')
+  const approve = async (name, photo, qid) => {
+    const { id } = await call('submit', { details: { ...details, name, qid }, photo })
+    await call('approve', { id, revision: 1, reviewed: true })
+  }
+  await assert.rejects(approve(' no id ', secondPhoto), /DUPLICATE/)
+  await assert.rejects(approve('Another', photo), /DUPLICATE/)
+  await approve('Another', secondPhoto, '  ')
+  const people = (await db.query('SELECT id, wikidata_id FROM public.celebrities')).rows
+  assert.equal(new Set(people.map(p => p.id)).size, 2)
+  assert.ok(people.every(p => p.wikidata_id === null))
+  assert.equal((await call('list')).groups[0].count, 2)
+})
+
+test('catalog edits update metadata and group atomically without replacing the person or photo', async t => {
+  const { database: db } = await createAdminFixture()
+  t.after(() => db.close())
+  const actor = crypto.randomUUID()
+  await db.query('insert into public.question_admins values ($1)', [actor])
+  await db.exec('SET ROLE service_role')
+  const call = async (op, payload = {}, user = actor) => (await db.query(
+    'select public.question_admin_action($1,$2,$3) data', [user, op, JSON.stringify(payload)]
+  )).rows[0].data
+  const groups = (await call('list')).groups
+  const target = groups.find(g => g.category !== groups[0].category)
+  const details = { group: groups[0].id, name: '原名', qid: 'Q321', author: 'test',
+    source: 'https://example.org/source', url: 'https://example.org/photo' }
+  const photo = (await sharp({ create: { width: 64, height: 64, channels: 3, background: 'red' } })
+    .webp().toBuffer()).toString('base64')
+  const { id } = await call('submit', { details, photo })
+  const edit = { id, revision: 2, details: { ...details, group: target.id,
+    name: '新名', english: 'New', author: 'Artist', qid: '', source: 'https://example.org/new' } }
+  await assert.rejects(call('edit', { ...edit, revision: 1 }), /INVALID/)
+  await call('approve', { id, revision: 1, reviewed: true })
+  const original = (await call('list')).catalog[0]
+  await db.query(`WITH host AS (INSERT INTO public.hosts(credential_hash) VALUES (repeat('a',64)) RETURNING id)
+    INSERT INTO public.host_question_history(host_id,celebrity_id) SELECT id,$1 FROM host`, [original.id])
+  await db.exec(`INSERT INTO public.celebrities(wikidata_id,name_zh,subject_type,image_url,image_source,image_author,image_license,image_attribution)
+    VALUES('Q333','Other','real_person','https://example.org/p','https://example.org/s','fixture','fixture','fixture')`)
+  for (const changes of [{ name: ' other ' }, { qid: 'Q333' }]) {
+    await assert.rejects(call('edit', { ...edit, details: { ...edit.details, ...changes } }), /DUPLICATE/)
+  }
+  await assert.rejects(call('edit', edit, crypto.randomUUID()), /DENIED/)
+  await assert.rejects(call('edit', { ...edit, photo }), /INVALID/)
+  for (const changes of [{ name: '' }, { qid: 'Q0' }, { url: 'http://invalid' }, { author: '' }]) {
+    await assert.rejects(call('edit', { ...edit, details: { ...edit.details, ...changes } }), /INVALID/)
+  }
+  await call('edit', edit)
+  await assert.rejects(call('edit', edit), /STALE/)
+  const result = await call('list')
+  assert.equal(result.items[0].details.english, 'New')
+  const changed = result.catalog.find(row => row.id === original.id)
+  assert.equal(changed.name, '新名')
+  assert.deepEqual(changed.categories, [target.category])
+  assert.deepEqual((await db.query('SELECT celebrity_id FROM public.host_question_history')).rows,
+    [{ celebrity_id: original.id }])
+  assert.equal(result.groups[0].count, 0)
+  assert.equal(result.groups.find(g => g.id === target.id).count, 1)
+  assert.equal(result.events[0].action, 'edit')
+  assert.equal(await call('photo', { id, revision: 3 }), photo)
+  const person = (await db.query('select * from public.celebrities where id=$1', [original.id])).rows[0]
+  assert.equal(person.wikidata_id, null)
+  assert.equal(person.image_source, edit.details.source)
+  assert.ok(person.image_attribution.includes('Artist'))
+  await call('disable', { id, revision: 3 })
+  await call('edit', { ...edit, revision: 4, details, reviewed: true })
+  assert.equal((await call('list')).catalog.find(row => row.id === original.id).active, false)
+  assert.equal(await call('photo', { id, revision: 5 }), photo)
 })

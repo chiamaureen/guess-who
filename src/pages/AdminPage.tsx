@@ -28,6 +28,7 @@ const fields = {
 const actions: Record<string, string> = {
   bulkEnable: '批次啟用',
   bulkDisable: '批次停用',
+  edit: '編輯人物資料',
   draft: '儲存草稿',
   submit: '送出審核',
   approve: '核准上架',
@@ -51,6 +52,7 @@ export default function AdminPage() {
   const [filters, setFilters] = useState(emptyFilters)
   const [query, setQuery] = useState('')
   const [originList, setOriginList] = useState<{ tab: Tab; query: string; scrollY: number }>()
+  const [editingCatalog, setEditingCatalog] = useState(false)
   const [decoded, setDecoded] = useState(false)
   const initialFields: Partial<Details> = item?.details ?? {
     name: wiki?.name,
@@ -64,6 +66,7 @@ export default function AdminPage() {
   const pending = bank?.items.filter((i) => i.state === 'pending') ?? []
 
   function navigate(next: Tab, selected?: Item, image = '') {
+    setEditingCatalog(false)
     setWiki(undefined)
     setImported(undefined)
     setItem(selected)
@@ -82,6 +85,7 @@ export default function AdminPage() {
     try {
       await work()
     } catch (e) {
+      if (editingCatalog) window.scrollTo({ top: 0, behavior: 'instant' })
       setError(
         e instanceof Error && !(e instanceof TypeError)
           ? e.message
@@ -98,10 +102,18 @@ export default function AdminPage() {
   }
   async function save(op: string, payload: object) {
     await adminRequest(op, payload)
-    navigate('總覽')
-    setNotice(actions[op] + '成功。')
+    if (op !== 'edit') navigate('總覽')
     try {
-      setBank(await adminRequest<Bank>('list'))
+      const updated = await adminRequest<Bank>('list')
+      if (op === 'edit') {
+        const saved = updated.items.find(row => row.id === item?.id)
+        if (!saved) throw new Error()
+        setItem(saved)
+        setEditingCatalog(false)
+        window.scrollTo({ top: 0, behavior: 'instant' })
+      }
+      setBank(updated)
+      setNotice(actions[op] + '成功。')
     } catch {
       setBank(undefined)
       throw new Error('已寫入，清單更新失敗。請重新登入確認。')
@@ -261,13 +273,17 @@ export default function AdminPage() {
                   if (!op) return
                   const ref = item ? { id: item.id, revision: item.revision } : {}
                   const reviewed = op === 'approve' || op === 'restore'
-                  if (reviewed && !decoded) {
+                  if ((reviewed || op === 'edit') && !decoded) {
                     setError('圖片尚未載入或無法讀取，請確認後再核准。')
                     return
                   }
                   const details = Object.fromEntries(
                     Array.from(data.entries(), ([key, value]) => [key, String(value).trim()]),
                   )
+                  if (editingCatalog && op === 'edit') {
+                    void run(() => save(op, { ...ref, details }))
+                    return
+                  }
                   void run(() =>
                     save(
                       op,
@@ -364,7 +380,7 @@ export default function AdminPage() {
                     )}
                   </section>
                   <section>
-                    {editing ? (
+                    {editing || editingCatalog ? (
                       <>
                         <label>
                           分組
@@ -381,24 +397,37 @@ export default function AdminPage() {
                           <label
                             key={key + (imported && ['author', 'source', 'url'].includes(key) ? '-wiki' : '')}
                           >
-                            {label}
+                            {label}{key === 'qid' && !wiki ? '（選填）' : ''}
                             <input
                               name={key}
                               maxLength={1024}
-                              required={key !== 'english'}
+                              required={key !== 'english' && (key !== 'qid' || !!wiki)}
                               defaultValue={initialFields[key as keyof Details] ?? ''}
                               type={['source', 'url'].includes(key) ? 'url' : 'text'}
                               pattern={key === 'qid' ? 'Q[1-9][0-9]*' : undefined}
                             />
                           </label>
                         ))}
-                        <p>草稿需完整填寫並附圖。送審後須退回才能修改。</p>
-                        <button value="draft" disabled={!photo}>
-                          儲存草稿
-                        </button>{' '}
-                        <button className="primary" value="submit" disabled={!photo}>
-                          送出審核
-                        </button>
+                        {editingCatalog ? (
+                          <>
+                            <p>只修改這位人物的資料，保留原圖、出題歷史與啟用狀態。</p>
+                            <button className="primary" value="edit" disabled={!decoded}>儲存變更</button>{' '}
+                            <button type="button" onClick={() => {
+                              setEditingCatalog(false)
+                              setError('')
+                            }}>取消編輯</button>
+                          </>
+                        ) : (
+                          <>
+                            <p>草稿需填妥必填欄位並附圖。送審後須退回才能修改。</p>
+                            <button value="draft" disabled={!photo}>
+                              儲存草稿
+                            </button>{' '}
+                            <button className="primary" value="submit" disabled={!photo}>
+                              送出審核
+                            </button>
+                          </>
+                        )}
                       </>
                     ) : (
                       item && (
@@ -427,6 +456,13 @@ export default function AdminPage() {
                               </p>
                             ) : null
                           })}
+                          {(item.state === 'approved' || item.state === 'disabled') && (
+                            <button type="button" onClick={() => {
+                              setError('')
+                              setNotice('')
+                              setEditingCatalog(true)
+                            }}>編輯資料</button>
+                          )}
                           {item.state !== 'approved' && (
                             <p>按下核准即確認已核對人物、分組、圖片及使用權利。</p>
                           )}
